@@ -252,3 +252,4 @@ seed300Etudiants().catch(err => {
   console.error("❌ Erreur lors du peuplement des 300 étudiants :", err);
   process.exit(1);
 });
+
