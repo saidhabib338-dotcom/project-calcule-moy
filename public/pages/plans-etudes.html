@@ -1,0 +1,41 @@
+<section id="tab-panel-plans-etudes" class="tab-content-panel panel" style="display:none;">
+  <div class="panel-header" style="flex-wrap:wrap; gap:1rem;">
+    <div>
+      <h2>📑 Plans d'Études Officiels</h2>
+      <p>31 Filières & Spécialités • 504 Matières avec Crédits ECTS et Coefficients</p>
+    </div>
+    <div style="display:flex; gap:0.5rem; align-items:center;">
+      <span class="badge badge-admis" id="badge-total-plans-count">31 Plans</span>
+      <span class="badge badge-code" id="badge-total-matieres-count">504 Matières</span>
+    </div>
+  </div>
+
+  <div class="filter-bar">
+    <input type="text" id="filter-plan-search" class="search-box" style="flex:1; min-width:220px;"
+      placeholder="🔍 Rechercher matière, code ou spécialité..." oninput="filtrerPlansEtudes()" />
+
+    <select id="filter-plan-dept" class="filter-select" onchange="filtrerPlansEtudes()">
+      <option value="">Tous les départements</option>
+      <option value="Sciences de l'Informatique">Informatique (GLSI)</option>
+      <option value="Ingénierie des Systèmes Informatiques">Systèmes Embarqués (SISE)</option>
+      <option value="EEA">EEA</option>
+      <option value="Electromécanique">Électromécanique</option>
+      <option value="Génie Civil">Génie Civil</option>
+      <option value="Génie Mécanique">Génie Mécanique</option>
+      <option value="Génie Energétique">Génie Énergétique</option>
+    </select>
+
+    <select id="filter-plan-annee" class="filter-select" onchange="filtrerPlansEtudes()">
+      <option value="">Toutes les années</option>
+      <option value="1ere">1ère Année (L1)</option>
+      <option value="2eme">2ème Année (L2)</option>
+      <option value="3eme">3ème Année (L3)</option>
+    </select>
+  </div>
+
+  <div id="container-plans-etudes-list" style="margin-top:1.25rem; display:flex; flex-direction:column; gap:1rem;">
+    <div style="text-align:center; padding:2rem; color:var(--text-muted);">
+      Chargement des plans d'études officiels...
+    </div>
+  </div>
+</section>

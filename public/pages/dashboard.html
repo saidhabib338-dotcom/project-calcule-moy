@@ -1,0 +1,92 @@
+<section id="tab-panel-dashboard" class="tab-content-panel" style="display:none;">
+
+  <!-- 4 Cartes Statistiques Colorées -->
+  <section id="kpi-section" class="kpi-strip">
+    <div class="stat-card kpi-indigo">
+      <div class="stat-icon-box">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+      </div>
+      <div class="stat-info">
+        <span class="stat-label">Étudiants</span>
+        <strong id="stat-total-etudiants" class="stat-value">--</strong>
+      </div>
+    </div>
+
+    <div class="stat-card kpi-coral">
+      <div class="stat-icon-box">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
+      </div>
+      <div class="stat-info">
+        <span class="stat-label">Taux de réussite</span>
+        <strong id="stat-taux-reussite" class="stat-value">--%</strong>
+      </div>
+    </div>
+
+    <div class="stat-card kpi-sky">
+      <div class="stat-icon-box">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+      </div>
+      <div class="stat-info">
+        <span class="stat-label">Moyenne générale</span>
+        <strong id="stat-moyenne-promo" class="stat-value">--/20</strong>
+      </div>
+    </div>
+
+    <div class="stat-card kpi-amber">
+      <div class="stat-icon-box">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+      </div>
+      <div class="stat-info">
+        <span class="stat-label">Réclamations</span>
+        <strong id="stat-reclamations-attente" class="stat-value">--</strong>
+      </div>
+    </div>
+  </section>
+
+  <!-- Ligne Milieu : Bar Chart + Aperçu Cycles -->
+  <div class="dashboard-row-mid">
+    <div class="panel">
+      <div class="widget-head">
+        <h3 class="widget-title">Effectifs par filière</h3>
+        <span class="widget-pill">Répartition active</span>
+      </div>
+      <div id="dashboard-bar-chart" class="capsule-chart">
+        <!-- Généré dynamiquement -->
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="widget-head">
+        <h3 class="widget-title">Aperçu des cycles</h3>
+        <span class="widget-pill">LMD</span>
+      </div>
+      <div id="dashboard-stats-details">
+        <!-- Généré dynamiquement -->
+      </div>
+    </div>
+  </div>
+
+  <!-- Ligne Bas : Accès Rapide + Donut Statut LMD -->
+  <div class="dashboard-row-bot">
+    <div class="panel">
+      <div class="widget-head">
+        <h3 class="widget-title">Accès rapide aux modules</h3>
+        <span class="widget-pill">Navigation</span>
+      </div>
+      <div id="dashboard-quick-actions" class="quick-actions-grid">
+        <!-- Généré dynamiquement selon le rôle -->
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="widget-head">
+        <h3 class="widget-title">Résultats globaux</h3>
+        <span class="widget-pill">Session en cours</span>
+      </div>
+      <div id="dashboard-donut-chart" class="donut-wrap">
+        <!-- Généré dynamiquement -->
+      </div>
+    </div>
+  </div>
+
+</section>

@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="fr">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Services Web SOA & Audit Technique - My University</title>
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+
+<body>
+  <header class="navbar">
+    <a href="/" class="nav-brand">
+      <div class="brand-emblem">⚙️</div>
+      <div class="brand-text">
+        <h1>SERVICES WEB & AUDIT TECHNIQUE</h1>
+        <p>Accès Direct Développeur • REST OpenAPI, SOAP WSDL & MongoDB</p>
+      </div>
+    </a>
+
+    <div class="nav-user-box">
+      <a href="/" class="btn btn-secondary btn-sm">← Retour au Portail</a>
+    </div>
+  </header>
+
+  <main class="container" style="margin-top: 1.5rem;">
+    <section class="panel">
+      <div class="panel-header">
+        <div>
+          <h2>Outils d'Audit & Services Web (SOA)</h2>
+          <p>Interrogation du Service Web SOAP 1.1, Documentation OpenAPI 3.0 & Collection Postman</p>
+        </div>
+        <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
+          <a href="/api-docs" target="_blank" class="btn btn-secondary btn-sm">📖 Swagger OpenAPI</a>
+          <a href="/soap?wsdl" target="_blank" class="btn btn-secondary btn-sm">📜 Contrat WSDL</a>
+          <a href="/api/v1/export/postman" download="Scolarite_LMD_Postman_Collection.json"
+            class="btn btn-secondary btn-sm">📥 Collection Postman</a>
+        </div>
+      </div>
+
+      <!-- Statut MongoDB -->
+      <div id="mongo-status-card"
+        style="margin-top:1rem; background:rgba(16, 185, 129, 0.08); border:1px solid rgba(16, 185, 129, 0.25); border-radius:var(--radius-md); padding:1rem 1.25rem; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:1rem;">
+        <div style="display:flex; align-items:center; gap:0.85rem;">
+          <div style="font-size:1.6rem;">🍃</div>
+          <div>
+            <div style="font-weight:700; color:#34d399; font-size:0.92rem;">Serveur MongoDB Local</div>
+            <div id="mongo-status-text" style="font-size:0.75rem; color:var(--text-muted); margin-top:0.15rem;">
+              Chargement du statut...
+            </div>
+          </div>
+        </div>
+        <div id="mongo-counts-badges" style="display:flex; gap:0.5rem; flex-wrap:wrap;"></div>
+      </div>
+
+      <div style="display:grid; grid-template-columns: 1fr 1fr; gap:1.25rem; margin-top:1rem;">
+        <div style="background:#090d16; border:1px solid var(--border-card); border-radius:var(--radius-md); padding:1.25rem;">
+          <h4 style="color:white; margin-bottom:1rem; font-size:0.9rem;">Testeur de Requête SOAP</h4>
+
+          <div class="form-field">
+            <label class="form-label">Opération :</label>
+            <select id="soap-operation-select" class="form-control" onchange="updateSoapPreviewXml()">
+              <option value="CalculerMoyenneEtudiant">CalculerMoyenneEtudiant</option>
+              <option value="VerifierStatutEtudiant">VerifierStatutEtudiant</option>
+            </select>
+          </div>
+
+          <div class="form-field">
+            <label class="form-label">Étudiant :</label>
+            <select id="soap-student-select" class="form-control" onchange="updateSoapPreviewXml()"></select>
+          </div>
+
+          <div style="margin-top:1rem;">
+            <button class="btn btn-primary" onclick="executerRequeteSoap()" style="width:100%;">
+              Envoyer la Requête SOAP
+            </button>
+          </div>
+
+          <div style="margin-top:1rem;">
+            <div id="soap-request-xml"
+              style="font-family:var(--font-mono); font-size:0.75rem; color:#38bdf8; background:#040711; padding:0.75rem; border-radius:4px; max-height:160px; overflow-y:auto; white-space:pre-wrap;">
+            </div>
+          </div>
+        </div>
+
+        <div style="background:#090d16; border:1px solid var(--border-card); border-radius:var(--radius-md); padding:1.25rem;">
+          <h4 style="color:white; margin-bottom:1rem; font-size:0.9rem;">Réponse XML du Serveur SOAP :</h4>
+          <div id="soap-response-xml"
+            style="font-family:var(--font-mono); font-size:0.75rem; color:#34d399; background:#040711; padding:0.75rem; border-radius:4px; height:320px; overflow-y:auto; white-space:pre-wrap;">
+            &lt;!-- La réponse XML apparaîtra ici après l'envoi --&gt;
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const API_BASE = '/api/v1';
+
+    async function initTechPage() {
+      const token = localStorage.getItem('auth_token');
+      const headers = token ? { 'Authorization': `Bearer ${token}` } : {};
+
+      try {
+        const res = await fetch(`${API_BASE}/system/mongo-status`, { headers });
+        const data = await res.json();
+        if (data.success && data.data) {
+          const st = data.data;
+          document.getElementById('mongo-status-text').innerHTML =
+            `Base : <strong style="color:white;">scolarite_lmd</strong> sur <strong style="color:white;">${st.uri}</strong> • Statut : <strong style="color:${st.connected ? '#34d399' : '#f59e0b'};">${st.connected ? 'Connecté' : 'Mode Persistant'}</strong>`;
+          if (st.counts) {
+            document.getElementById('mongo-counts-badges').innerHTML = `
+              <span class="badge badge-admis">${st.counts.utilisateurs} Comptes</span>
+              <span class="badge badge-gray">${st.counts.etudiants} Étudiants</span>
+              <span class="badge badge-gray">${st.counts.matieres} Matières</span>
+              <span class="badge badge-gray">${st.counts.notes} Notes</span>
+              <span class="badge badge-gray">${st.counts.reclamations} Réclamations</span>
+              <span class="badge badge-gray">${st.counts.plans_etudes || 0} Plans</span>
+            `;
+          }
+        }
+      } catch (e) {}
+
+      try {
+        const res = await fetch(`${API_BASE}/etudiants?limit=20`, { headers });
+        const data = await res.json();
+        const select = document.getElementById('soap-student-select');
+        if (data.success && Array.isArray(data.data) && select) {
+          select.innerHTML = data.data.map(e =>
+            `<option value="${e.id}">${e.nom} ${e.prenom} (${e.classe})</option>`
+          ).join('');
+          updateSoapPreviewXml();
+        }
+      } catch (e) {}
+    }
+
+    function updateSoapPreviewXml() {
+      const op = document.getElementById('soap-operation-select')?.value || 'CalculerMoyenneEtudiant';
+      const studentId = document.getElementById('soap-student-select')?.value || 'etud_1';
+      const xml = `<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:soap="http://scolarite.univ.tn/soap">
+  <soapenv:Header/>
+  <soapenv:Body>
+    <soap:${op}Request>
+      <etudiantId>${studentId}</etudiantId>
+    </soap:${op}Request>
+  </soapenv:Body>
+</soapenv:Envelope>`;
+      document.getElementById('soap-request-xml').textContent = xml;
+    }
+
+    async function executerRequeteSoap() {
+      const xml = document.getElementById('soap-request-xml').textContent;
+      const respEl = document.getElementById('soap-response-xml');
+      respEl.textContent = 'Envoi en cours...';
+      try {
+        const res = await fetch('/soap', {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/xml; charset=utf-8' },
+          body: xml
+        });
+        respEl.textContent = await res.text();
+      } catch (err) {
+        respEl.textContent = 'Erreur : ' + err.message;
+      }
+    }
+
+    document.addEventListener('DOMContentLoaded', initTechPage);
+  </script>
+</body>
+
+</html>

@@ -1,0 +1,51 @@
+<section id="tab-panel-etudiants" class="tab-content-panel panel">
+  <div class="panel-header">
+    <div>
+      <h2>Gestion des Étudiants</h2>
+      <p>Dossiers académiques, inscriptions et archivage</p>
+    </div>
+
+    <button class="btn btn-primary btn-sm role-tab-admin" onclick="ouvrirAjouterEtudiantModal()">
+      + Inscrire un Étudiant
+    </button>
+  </div>
+
+  <div class="filter-bar">
+    <input type="text" id="global-search" class="search-box" style="flex:1; min-width:220px;"
+      placeholder="🔍 Rechercher par nom, matricule, classe ou email...">
+
+    <select id="etudiants-filter-cycle" class="filter-select" onchange="filtrerEtudiantsParCycle(this.value)">
+      <option value="ALL">Tous les cycles</option>
+      <option value="LICENCE">🎓 Licences LMD</option>
+      <option value="INGENIEUR">⚙️ Ingénieurs</option>
+      <option value="MASTER">🔬 Mastères</option>
+    </select>
+
+    <select id="etudiants-filter-classe" class="filter-select" style="min-width:170px;"
+      onchange="filtrerEtudiantsParClasse(this.value)">
+      <option value="">Toutes les classes</option>
+    </select>
+
+    <button class="btn btn-secondary btn-sm" onclick="reinitialiserFiltresEtudiants()" title="Réinitialiser">
+      ↺ Reset
+    </button>
+  </div>
+
+  <div class="table-responsive">
+    <table class="table-custom">
+      <thead>
+        <tr>
+          <th>N° Étudiant</th>
+          <th>Nom & Prénom</th>
+          <th>Classe</th>
+          <th>Email Universitaire</th>
+          <th>Statut</th>
+          <th>Actions</th>
+        </tr>
+      </thead>
+      <tbody id="etudiants-table-body">
+        <!-- Dynamique -->
+      </tbody>
+    </table>
+  </div>
+</section>

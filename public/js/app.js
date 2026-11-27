@@ -18,7 +18,13 @@ const state = {
   notesMode: 'classe-matiere', // 'classe-matiere' (par classe & matière), 'grille' (par étudiant) ou 'journal'
   workflowClasse: '',
   workflowMatiereId: null,
-  reclamationClassFilter: '',
+  reclamationFilters: {
+    classe: '',
+    statut: '',
+    typeNote: '',
+    onlyUnread: false,
+    search: ''
+  },
   notesFilters: {
     classe: '',
     matiere: '',
@@ -74,11 +80,61 @@ function matchCycleHelper(classe, cycle) {
   return true;
 }
 
+function matchSemestreHelper(matSemestre, filterSem) {
+  if (!filterSem) return true;
+  const s = String(matSemestre || '');
+  const f = String(filterSem);
+  if (f === '1') return ['1', 'S1', 'S3', 'S5'].includes(s);
+  if (f === '2') return ['2', 'S2', 'S4', 'S6'].includes(s);
+  return s === f;
+}
+
+// ============================================================
+// 0. CHARGEMENT DES PAGES MODULAIRES (/pages/*.html)
+// ============================================================
+async function loadPartialPages() {
+  const pagesContainer = document.getElementById('pages-container');
+  const modalsContainer = document.getElementById('modals-container');
+  if (!pagesContainer || !modalsContainer) return;
+
+  const pageFiles = [
+    '/pages/dashboard.html',
+    '/pages/bulletin.html',
+    '/pages/reclamations.html',
+    '/pages/etudiants.html',
+    '/pages/matieres.html',
+    '/pages/notes.html',
+    '/pages/deliberations.html',
+    '/pages/plans-etudes.html'
+  ];
+
+  try {
+    const [pagesHtml, modalsHtml] = await Promise.all([
+      Promise.all(pageFiles.map(url => fetch(url).then(r => r.text()))),
+      fetch('/pages/modals.html').then(r => r.text())
+    ]);
+    pagesContainer.innerHTML = pagesHtml.join('\n');
+    modalsContainer.innerHTML = modalsHtml;
+  } catch (err) {
+    console.error('Erreur chargement des vues :', err);
+  }
+}
+
 // ============================================================
 // 1. CYCLE DE VIE & CONNEXION
 // ============================================================
 document.addEventListener('DOMContentLoaded', async () => {
+  await loadPartialPages();
   setupEventListeners();
+
+  // Fermer le menu notifications si clic en dehors
+  document.addEventListener('click', (e) => {
+    const wrapper = document.getElementById('notif-wrapper');
+    const dropdown = document.getElementById('notif-dropdown');
+    if (wrapper && dropdown && !wrapper.contains(e.target)) {
+      dropdown.style.display = 'none';
+    }
+  });
 
   const savedToken = localStorage.getItem('auth_token');
   if (savedToken) {
@@ -109,13 +165,15 @@ function afficherConnexion() {
 
 function basculerVersEspaceConnecte() {
   document.getElementById('auth-view').style.display = 'none';
-  document.getElementById('app-view').style.display = 'flex';
+  document.getElementById('app-view').style.display = 'block';
 
   const user = state.currentUser;
   const roleBadge = document.getElementById('user-role-badge');
   const nameLabel = document.getElementById('user-display-name');
   const avatar = document.getElementById('user-avatar');
   const subTitle = document.getElementById('portal-sub-title');
+  const welcomeTitle = document.getElementById('welcome-title');
+  const welcomeSubtitle = document.getElementById('welcome-subtitle');
 
   if (roleBadge) {
     roleBadge.className = `role-pill ${user.role.toLowerCase()}`;
@@ -131,9 +189,21 @@ function basculerVersEspaceConnecte() {
     avatar.textContent = (user.nom || 'U').charAt(0).toUpperCase();
   }
   if (subTitle) {
-    if (user.role === 'ETUDIANT') subTitle.textContent = 'Espace Numérique Étudiant';
-    else if (user.role === 'ENSEIGNANT') subTitle.textContent = 'Espace Pédagogique Enseignant';
-    else subTitle.textContent = 'Service Central de Scolarité';
+    if (user.role === 'ETUDIANT') subTitle.textContent = 'Espace Étudiant';
+    else if (user.role === 'ENSEIGNANT') subTitle.textContent = 'Espace Enseignant';
+    else subTitle.textContent = 'Administration Académique';
+  }
+  if (welcomeTitle && welcomeSubtitle) {
+    if (user.role === 'ETUDIANT') {
+      welcomeTitle.textContent = `Bonjour, ${user.nom} 👋`;
+      welcomeSubtitle.textContent = 'Voici votre situation académique, vos notes et vos réclamations';
+    } else if (user.role === 'ENSEIGNANT') {
+      welcomeTitle.textContent = `Espace Enseignant — ${user.nom} 👋`;
+      welcomeSubtitle.textContent = 'Gérez vos classes, saisissez les notes et traitez les réclamations';
+    } else {
+      welcomeTitle.textContent = `Espace Administrateur`;
+      welcomeSubtitle.textContent = 'Gérez l\'ensemble du système universitaire, les étudiants et les délibérations';
+    }
   }
 
   adapterInterfaceSelonProfil(user.role);
@@ -141,33 +211,29 @@ function basculerVersEspaceConnecte() {
 }
 
 function adapterInterfaceSelonProfil(role) {
-  const kpiSection = document.getElementById('kpi-section');
   const adminTabs = document.querySelectorAll('.role-tab-admin');
   const enseignantTabs = document.querySelectorAll('.role-tab-enseignant');
   const etudiantTabs = document.querySelectorAll('.role-tab-etudiant');
 
   if (role === 'ETUDIANT') {
-    if (kpiSection) kpiSection.style.display = 'none';
     adminTabs.forEach(el => el.style.display = 'none');
     enseignantTabs.forEach(el => el.style.display = 'none');
     etudiantTabs.forEach(el => el.style.display = 'inline-flex');
     switchTab('bulletin-etudiant');
   } else if (role === 'ENSEIGNANT') {
-    if (kpiSection) kpiSection.style.display = 'grid';
     adminTabs.forEach(el => el.style.display = 'none');
     enseignantTabs.forEach(el => el.style.display = 'inline-flex');
     etudiantTabs.forEach(el => el.style.display = 'none');
-    switchTab('notes');
+    switchTab('dashboard');
   } else {
     // Scolarité (ADMIN)
-    if (kpiSection) kpiSection.style.display = 'grid';
     adminTabs.forEach(el => el.style.display = 'inline-flex');
     enseignantTabs.forEach(el => el.style.display = 'inline-flex');
     etudiantTabs.forEach(el => el.style.display = 'none');
-    switchTab('etudiants');
+    switchTab('dashboard');
   }
 
-  // L'onglet des plans d'études officiels est consultable par tous les profils (Scolarité, Enseignants, Étudiants)
+  // L'onglet des plans d'études officiels est consultable par tous les profils
   document.querySelectorAll('.tab-btn[data-tab="plans-etudes"]').forEach(el => {
     el.style.display = 'inline-flex';
   });
@@ -224,6 +290,7 @@ function fillLoginForm(email, password) {
 function deconnecterUtilisateur() {
   localStorage.removeItem('auth_token');
   state.currentUser = null;
+  sessionNotifToasted = false;
   afficherConnexion();
   document.getElementById('login-password').value = '';
   showToast('Vous avez été déconnecté.', 'info');
@@ -301,6 +368,13 @@ async function fetchStats() {
 // 3. RENDU DES VUES
 // ============================================================
 function renderKpis() {
+  const user = state.currentUser;
+  const kpiSection = document.getElementById('kpi-section');
+  if (!user || user.role === 'ETUDIANT') {
+    if (kpiSection) kpiSection.style.display = 'none';
+    return;
+  }
+
   if (!state.stats) return;
 
   const totalEl = document.getElementById('stat-total-etudiants');
@@ -312,24 +386,314 @@ function renderKpis() {
   if (tauxEl) tauxEl.textContent = `${state.stats.tauxReussiteGlobal || 0}%`;
   if (moyEl) moyEl.textContent = `${(state.stats.moyennePromotion || 0).toFixed(2)}/20`;
 
-  const pendingRecs = state.reclamations.filter(r => r.statut === 'EN_ATTENTE').length;
+  const pendingRecs = user.role === 'ENSEIGNANT'
+    ? getTeacherReclamations(user).filter(r => r.statut === 'EN_ATTENTE').length
+    : state.reclamations.filter(r => r.statut === 'EN_ATTENTE').length;
+
   if (recEl) recEl.textContent = pendingRecs;
 
   const badgeRec = document.getElementById('tab-badge-recs');
   if (badgeRec) badgeRec.textContent = pendingRecs;
 }
 
+function getTeacherReclamations(user) {
+  const teacherName = (user?.nom || '').toLowerCase();
+  const assignedCodes = user?.matieresAssociees || [];
+  return (state.reclamations || []).filter(r => {
+    const matchName = r.matiereEnseignant && r.matiereEnseignant.toLowerCase() === teacherName;
+    const matchCode = assignedCodes.includes(r.matiereCode);
+    return matchName || matchCode;
+  });
+}
+
+let sessionNotifToasted = false;
+
+function getSeenNotifsKey() {
+  const uid = state.currentUser?.id || state.currentUser?.etudiantId || 'anon';
+  return `seen_notifs_${uid}`;
+}
+
+function getSeenNotifsSet() {
+  try {
+    const raw = localStorage.getItem(getSeenNotifsKey());
+    return new Set(raw ? JSON.parse(raw) : []);
+  } catch {
+    return new Set();
+  }
+}
+
+function saveSeenNotifsSet(set) {
+  localStorage.setItem(getSeenNotifsKey(), JSON.stringify(Array.from(set)));
+}
+
+function renderNotifications() {
+  const user = state.currentUser;
+  if (!user) return;
+
+  const badgeEl = document.getElementById('notif-badge');
+  const listEl = document.getElementById('notif-list');
+  const etudBadge = document.getElementById('tab-badge-etud-recs');
+  const seenSet = getSeenNotifsSet();
+
+  let items = [];
+
+  if (user.role === 'ETUDIANT') {
+    const myProcessed = (state.reclamations || []).filter(
+      r => r.etudiantId === user.etudiantId && (r.statut === 'ACCEPTEE' || r.statut === 'REFUSEE')
+    );
+
+    items = myProcessed.map(r => {
+      const key = `${r.id}_${r.statut}`;
+      const isAccepted = r.statut === 'ACCEPTEE';
+      return {
+        key,
+        recId: r.id,
+        unread: !seenSet.has(key),
+        title: isAccepted ? `✅ Réclamation Acceptée` : `❌ Réclamation Refusée`,
+        desc: `${r.matiereIntitule || r.matiereCode} (${r.typeNote}) — ${isAccepted
+          ? (r.noteRectifiee !== undefined && r.noteRectifiee !== null ? `Nouvelle note : ${Number(r.noteRectifiee).toFixed(2)}/20` : 'Note rectifiée')
+          : (r.reponse || 'Note maintenue')
+          }`
+      };
+    });
+
+    const unreadCount = items.filter(i => i.unread).length;
+    if (etudBadge) {
+      etudBadge.textContent = unreadCount;
+      etudBadge.style.display = unreadCount > 0 ? 'inline-flex' : 'none';
+    }
+
+    if (!sessionNotifToasted && unreadCount > 0) {
+      sessionNotifToasted = true;
+      showToast(`🔔 Vous avez ${unreadCount} réponse(s) à vos réclamations !`, 'info');
+    }
+  } else if (user.role === 'ENSEIGNANT' || user.role === 'ADMIN') {
+    const relevantRecs = user.role === 'ENSEIGNANT'
+      ? getTeacherReclamations(user).filter(r => r.statut === 'EN_ATTENTE')
+      : (state.reclamations || []).filter(r => r.statut === 'EN_ATTENTE');
+
+    items = relevantRecs.map(r => {
+      const key = `${r.id}_EN_ATTENTE`;
+      return {
+        key,
+        recId: r.id,
+        unread: !seenSet.has(key),
+        title: `📩 Réclamation en attente`,
+        desc: `${r.etudiantNom || 'Étudiant'} (${r.etudiantClasse || ''}) • ${r.matiereIntitule || r.matiereCode} (${r.typeNote})`
+      };
+    });
+
+    if (!sessionNotifToasted && relevantRecs.length > 0) {
+      sessionNotifToasted = true;
+      showToast(`🔔 ${relevantRecs.length} réclamation(s) en attente de traitement`, 'info');
+    }
+  }
+
+  const unreadTotal = items.filter(i => i.unread).length;
+  if (badgeEl) {
+    badgeEl.textContent = unreadTotal;
+    badgeEl.style.display = unreadTotal > 0 ? 'inline-flex' : 'none';
+  }
+
+  if (listEl) {
+    if (items.length === 0) {
+      listEl.innerHTML = `<div class="notif-empty">Aucune nouvelle notification</div>`;
+    } else {
+      listEl.innerHTML = items.map(item => `
+        <div class="notif-item ${item.unread ? 'unread' : ''}" onclick="cliquerNotification('${item.key}')">
+          <div class="notif-item-title">
+            <span>${item.title}</span>
+            ${item.unread ? '<span class="badge badge-code" style="font-size:0.62rem;">Nouveau</span>' : ''}
+          </div>
+          <div class="notif-item-desc">${item.desc}</div>
+        </div>
+      `).join('');
+    }
+  }
+}
+
+function toggleNotificationsDropdown() {
+  const dropdown = document.getElementById('notif-dropdown');
+  if (!dropdown) return;
+  dropdown.style.display = dropdown.style.display === 'none' ? 'block' : 'none';
+}
+
+function cliquerNotification(notifKey) {
+  const seenSet = getSeenNotifsSet();
+  seenSet.add(notifKey);
+  saveSeenNotifsSet(seenSet);
+  const dropdown = document.getElementById('notif-dropdown');
+  if (dropdown) dropdown.style.display = 'none';
+  renderNotifications();
+  switchTab('reclamations');
+}
+
+function marquerToutesNotifsLues() {
+  const user = state.currentUser;
+  if (!user) return;
+  const seenSet = getSeenNotifsSet();
+  (state.reclamations || []).forEach(r => {
+    seenSet.add(`${r.id}_${r.statut}`);
+  });
+  saveSeenNotifsSet(seenSet);
+  renderNotifications();
+}
+
 function renderView() {
   renderKpis();
+  renderNotifications();
 
+  if (state.currentTab === 'dashboard') renderDashboardTab();
   if (state.currentTab === 'bulletin-etudiant') renderBulletinEtudiantTab();
   if (state.currentTab === 'reclamations') renderReclamationsTab();
   if (state.currentTab === 'etudiants') renderEtudiantsTab();
   if (state.currentTab === 'matieres') renderMatieresTab();
   if (state.currentTab === 'notes') renderNotesTab();
   if (state.currentTab === 'deliberations') renderDeliberationsTab();
-  if (state.currentTab === 'services-tech') renderServicesTechTab();
   if (state.currentTab === 'plans-etudes') renderPlansEtudesTab();
+}
+
+function renderDashboardTab() {
+  const user = state.currentUser;
+  if (!user || user.role === 'ETUDIANT') return;
+
+  const isAdmin = user.role === 'ADMIN';
+  const activeEtuds = (state.etudiants || []).filter(e => e.isActive !== false);
+  const total = activeEtuds.length || 1;
+
+  // 1. Capsule Vertical Bar Chart par Section
+  const barChartEl = document.getElementById('dashboard-bar-chart');
+  if (barChartEl) {
+    const sections = [
+      { code: 'INFO', label: 'INFO' },
+      { code: 'SISE', label: 'SISE' },
+      { code: 'EEA', label: 'EEA' },
+      { code: 'GC', label: 'GC' },
+      { code: 'GM', label: 'GM' },
+      { code: 'EMT', label: 'EMT' },
+      { code: 'GEFC', label: 'GEFC' },
+      { code: 'GL', label: 'GL' },
+      { code: 'SPI', label: 'SPI' }
+    ];
+    const counts = sections.map(s => ({
+      ...s,
+      count: activeEtuds.filter(e => matchSectionHelper(e.classe, s.code)).length
+    }));
+    const maxCount = Math.max(...counts.map(c => c.count), 1);
+
+    barChartEl.innerHTML = counts.map(c => {
+      const pct = Math.max(10, Math.round((c.count / maxCount) * 100));
+      const isPeak = c.count === maxCount && c.count > 0;
+      return `
+        <div class="capsule-col" title="${c.label} : ${c.count} étudiants">
+          <span class="capsule-val">${c.count}</span>
+          <div class="capsule-bar-wrap">
+            <div class="capsule-bar ${isPeak ? 'peak' : ''}" style="height:${pct}%;"></div>
+          </div>
+          <span class="capsule-lbl">${c.label}</span>
+        </div>
+      `;
+    }).join('');
+  }
+
+  // 2. Segmented Cycle Overview
+  const detailsEl = document.getElementById('dashboard-stats-details');
+  if (detailsEl) {
+    const licenceCount = activeEtuds.filter(e => matchCycleHelper(e.classe, 'LICENCE')).length;
+    const ingCount = activeEtuds.filter(e => matchCycleHelper(e.classe, 'INGENIEUR')).length;
+    const masterCount = activeEtuds.filter(e => matchCycleHelper(e.classe, 'MASTER')).length;
+
+    const pLic = Math.round((licenceCount / total) * 100);
+    const pIng = Math.round((ingCount / total) * 100);
+    const pMas = Math.max(0, 100 - pLic - pIng);
+
+    detailsEl.innerHTML = `
+      <div style="display:flex; align-items:baseline; gap:0.5rem;">
+        <strong style="font-size:1.75rem; font-weight:800; color:var(--text-main);">${activeEtuds.length}</strong>
+        <span style="font-size:0.84rem; color:var(--text-muted);">Étudiants actifs</span>
+      </div>
+
+      <div class="segmented-bar">
+        <div class="seg-part" style="width:${pLic}%; background:var(--accent-coral);"></div>
+        <div class="seg-part" style="width:${pIng}%; background:var(--accent-sky);"></div>
+        <div class="seg-part" style="width:${pMas}%; background:var(--accent-amber);"></div>
+      </div>
+
+      <div class="seg-legend">
+        <div class="seg-legend-item">
+          <span class="seg-legend-lbl">Licences</span>
+          <span class="seg-legend-val"><span class="dot-ind" style="background:var(--accent-coral);"></span>${licenceCount}</span>
+        </div>
+        <div class="seg-legend-item">
+          <span class="seg-legend-lbl">Ingénieurs</span>
+          <span class="seg-legend-val"><span class="dot-ind" style="background:var(--accent-sky);"></span>${ingCount}</span>
+        </div>
+        <div class="seg-legend-item">
+          <span class="seg-legend-lbl">Mastères</span>
+          <span class="seg-legend-val"><span class="dot-ind" style="background:var(--accent-amber);"></span>${masterCount}</span>
+        </div>
+      </div>
+
+      <button type="button" class="btn btn-primary" style="width:100%;" onclick="switchTab('deliberations')">
+        Voir les délibérations →
+      </button>
+    `;
+  }
+
+  // 3. Accès Rapide aux Modules
+  const actionsEl = document.getElementById('dashboard-quick-actions');
+  if (actionsEl) {
+    const cards = [];
+    if (isAdmin) {
+      cards.push({ tab: 'etudiants', title: 'Gestion des étudiants', desc: 'Inscriptions & recherche' });
+      cards.push({ tab: 'matieres', title: 'Gestion des matières', desc: 'Modules & coefficients' });
+    }
+    cards.push({ tab: 'notes', title: 'Saisie des notes', desc: 'Par classe ou par étudiant' });
+    cards.push({ tab: 'deliberations', title: 'Délibérations & PV', desc: 'Classements & export CSV' });
+
+    const pendingCount = (user.role === 'ENSEIGNANT'
+      ? getTeacherReclamations(user)
+      : (state.reclamations || [])).filter(r => r.statut === 'EN_ATTENTE').length;
+
+    cards.push({ tab: 'reclamations', title: `Réclamations (${pendingCount})`, desc: 'Recours en attente' });
+    cards.push({ tab: 'plans-etudes', title: 'Plans d\'études', desc: 'Référentiel LMD officiel' });
+
+    actionsEl.innerHTML = cards.map(c => `
+      <button type="button" class="quick-action-card" onclick="switchTab('${c.tab}')">
+        <span class="quick-action-title">${c.title}</span>
+        <span class="quick-action-desc">${c.desc}</span>
+      </button>
+    `).join('');
+  }
+
+  // 4. Donut Chart Statut LMD
+  const donutEl = document.getElementById('dashboard-donut-chart');
+  if (donutEl) {
+    const tauxReussite = state.stats?.tauxReussiteGlobal || 0;
+    const totalCount = state.stats?.totalEtudiants || activeEtuds.length;
+    const admisCount = Math.round((tauxReussite / 100) * totalCount);
+    const ajourneCount = Math.max(0, totalCount - admisCount);
+    const recCount = (state.reclamations || []).filter(r => r.statut === 'EN_ATTENTE').length;
+
+    const admisDeg = Math.round((tauxReussite / 100) * 360);
+    const recDeg = Math.min(360 - admisDeg, Math.round((recCount / Math.max(totalCount, 1)) * 360));
+    const endRecDeg = admisDeg + recDeg;
+
+    donutEl.innerHTML = `
+      <div class="donut-ring" style="background: conic-gradient(var(--accent-sky) 0deg ${admisDeg}deg, var(--accent-amber) ${admisDeg}deg ${endRecDeg}deg, var(--accent-coral) ${endRecDeg}deg 360deg);">
+        <div class="donut-hole">
+          <small>Total</small>
+          <strong>${totalCount}</strong>
+        </div>
+      </div>
+
+      <div class="donut-legend">
+        <span><span class="dot-ind" style="background:var(--accent-sky);"></span> Admis (${admisCount})</span>
+        <span><span class="dot-ind" style="background:var(--accent-amber);"></span> Recours (${recCount})</span>
+        <span><span class="dot-ind" style="background:var(--accent-coral);"></span> Ajournés (${ajourneCount})</span>
+      </div>
+    `;
+  }
 }
 
 // ------------------------------------------------------------
@@ -358,6 +722,26 @@ async function renderBulletinEtudiantTab() {
 // ------------------------------------------------------------
 // B. MES RÉCLAMATIONS (ÉTUDIANT, ENSEIGNANT & SCOLARITÉ)
 // ------------------------------------------------------------
+function getBaseReclamationsForUser() {
+  const user = state.currentUser;
+  const isEtudiant = user?.role === 'ETUDIANT';
+  const isEnseignant = user?.role === 'ENSEIGNANT';
+
+  let list = [...(state.reclamations || [])];
+  if (isEtudiant) {
+    list = list.filter(r => r.etudiantId === user.etudiantId);
+  } else if (isEnseignant) {
+    const teacherName = (user.nom || '').toLowerCase();
+    const assignedCodes = user.matieresAssociees || [];
+    list = list.filter(r => {
+      const matchName = r.matiereEnseignant && r.matiereEnseignant.toLowerCase() === teacherName;
+      const matchCode = assignedCodes.includes(r.matiereCode);
+      return matchName || matchCode;
+    });
+  }
+  return list;
+}
+
 function renderReclamationsTab() {
   const container = document.getElementById('reclamations-container');
   if (!container) return;
@@ -365,36 +749,17 @@ function renderReclamationsTab() {
   const user = state.currentUser;
   const isEtudiant = user?.role === 'ETUDIANT';
   const isEnseignant = user?.role === 'ENSEIGNANT';
+  const baseRecs = getBaseReclamationsForUser();
+  const seenSet = getSeenNotifsSet();
+  const unseenCount = baseRecs.filter(r => !seenSet.has(`${r.id}_${r.statut}`)).length;
+  const rf = state.reclamationFilters;
 
-  let filtered = [...state.reclamations];
+  const recClasses = Array.from(new Set(baseRecs.map(r => r.etudiantClasse).filter(Boolean))).sort();
 
-  if (isEtudiant) {
-    // Étudiant : uniquement ses propres réclamations
-    filtered = filtered.filter(r => r.etudiantId === user.etudiantId);
-  } else if (isEnseignant) {
-    // Enseignant : uniquement les réclamations de ses matières dans la classe concernée
-    const teacherName = (user.nom || '').toLowerCase();
-    const assignedCodes = user.matieresAssociees || [];
-    filtered = filtered.filter(r => {
-      const matchName = r.matiereEnseignant && r.matiereEnseignant.toLowerCase() === teacherName;
-      const matchCode = assignedCodes.includes(r.matiereCode);
-      return matchName || matchCode;
-    });
-
-    if (state.reclamationClassFilter) {
-      filtered = filtered.filter(r => r.etudiantClasse === state.reclamationClassFilter);
-    }
-  } else {
-    // Admin (Scolarité)
-    if (state.reclamationClassFilter) {
-      filtered = filtered.filter(r => r.etudiantClasse === state.reclamationClassFilter);
-    }
-  }
-
-  let html = `
-    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:1.25rem; flex-wrap:wrap; gap:1rem;">
+  const html = `
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:1.1rem; flex-wrap:wrap; gap:1rem;">
       <div>
-        <h2 style="font-size:1.15rem; color:white;">
+        <h2 style="font-size:1.15rem; color:var(--univ-navy);">
           ${isEtudiant ? 'Mes Demandes de Vérification de Copie' : (isEnseignant ? 'Réclamations de mes Matières' : 'Recours & Réclamations des Étudiants')}
         </h2>
         <p style="font-size:0.78rem; color:var(--text-muted);">
@@ -403,7 +768,7 @@ function renderReclamationsTab() {
       : (isEnseignant ? 'Examinez les contestations relatives à vos matières et procédez si nécessaire à la rectification de note.' : 'Supervision et traitement centralisé des réclamations d\'étudiants.')}
         </p>
       </div>
-      <div>
+      <div style="display:flex; gap:0.5rem; align-items:center;">
         ${isEtudiant ? `
           <button class="btn btn-primary btn-sm" onclick="ouvrirDepotReclamationModal()">
             + Signaler une Erreur de Note
@@ -415,38 +780,107 @@ function renderReclamationsTab() {
         `}
       </div>
     </div>
+
+    <!-- BARRE DE FILTRAGE AVANCÉE DES RÉCLAMATIONS -->
+    <div class="filter-bar">
+      <input type="text" id="rec-filter-search" class="search-box" style="flex:1; min-width:190px;"
+        placeholder="🔍 Rechercher ${isEtudiant ? 'matière ou motif...' : 'étudiant, matière ou motif...'}"
+        value="${rf.search || ''}" oninput="appliquerFiltresReclamations()">
+
+      ${!isEtudiant ? `
+        <select id="rec-filter-classe" class="filter-select" onchange="appliquerFiltresReclamations()">
+          <option value="" ${!rf.classe ? 'selected' : ''}>Toutes classes (${recClasses.length})</option>
+          ${recClasses.map(c => `<option value="${c}" ${rf.classe === c ? 'selected' : ''}>${c}</option>`).join('')}
+        </select>
+      ` : ''}
+
+      <select id="rec-filter-statut" class="filter-select" onchange="appliquerFiltresReclamations()">
+        <option value="" ${!rf.statut ? 'selected' : ''}>Tous statuts</option>
+        <option value="EN_ATTENTE" ${rf.statut === 'EN_ATTENTE' ? 'selected' : ''}>⏳ En attente</option>
+        <option value="ACCEPTEE" ${rf.statut === 'ACCEPTEE' ? 'selected' : ''}>✅ Acceptée</option>
+        <option value="REFUSEE" ${rf.statut === 'REFUSEE' ? 'selected' : ''}>❌ Refusée</option>
+      </select>
+
+      <select id="rec-filter-type" class="filter-select" onchange="appliquerFiltresReclamations()">
+        <option value="" ${!rf.typeNote ? 'selected' : ''}>Toutes épreuves</option>
+        <option value="EXAMEN" ${rf.typeNote === 'EXAMEN' ? 'selected' : ''}>Examen</option>
+        <option value="DS" ${rf.typeNote === 'DS' ? 'selected' : ''}>DS</option>
+        <option value="TP" ${rf.typeNote === 'TP' ? 'selected' : ''}>TP</option>
+      </select>
+
+      <button type="button" id="rec-btn-only-unread"
+        class="btn btn-sm ${rf.onlyUnread ? 'btn-primary' : 'btn-secondary'}"
+        onclick="toggleFiltreReclamationsNonVues()"
+        title="Afficher uniquement les réclamations que vous n'avez pas encore vues">
+        👁️ Non vues uniquement (${unseenCount})
+      </button>
+
+      ${unseenCount > 0 ? `
+        <button type="button" class="btn btn-secondary btn-sm" onclick="marquerToutesReclamationsVues()" title="Tout marquer comme vu">
+          ✓ Tout marquer vu
+        </button>
+      ` : ''}
+
+      <button type="button" class="btn btn-secondary btn-sm" onclick="reinitialiserFiltresReclamations()" title="Réinitialiser">
+        ↺ Reset
+      </button>
+    </div>
+
+    <div id="reclamations-table-wrap"></div>
   `;
 
-  // Sélecteur de classe pour Enseignant et Admin
-  if (!isEtudiant) {
-    const recClasses = Array.from(new Set(state.reclamations.map(r => r.etudiantClasse).filter(Boolean))).sort();
-    html += `
-      <div style="display:flex; align-items:center; gap:0.6rem; margin-bottom:1.25rem; flex-wrap:wrap; background:rgba(255,255,255,0.02); padding:0.6rem 0.85rem; border-radius:6px; border:1px solid var(--border-card);">
-        <span style="font-size:0.75rem; color:var(--text-muted); font-weight:700; text-transform:uppercase;">Filtrer par promotion :</span>
-        <select class="filter-select" style="min-width:180px;" onchange="filtrerReclamationsParClasse(this.value)">
-          <option value="" ${!state.reclamationClassFilter ? 'selected' : ''}>Toutes les promotions (${recClasses.length})</option>
-          ${recClasses.map(c => `<option value="${c}" ${state.reclamationClassFilter === c ? 'selected' : ''}>${c}</option>`).join('')}
-        </select>
-        ${state.reclamationClassFilter ? `
-          <button class="btn btn-secondary btn-sm" onclick="filtrerReclamationsParClasse('')">
-            ✕ Effacer le filtre
-          </button>
-        ` : ''}
-      </div>
-    `;
+  container.innerHTML = html;
+  renderReclamationsTableOnly();
+}
+
+function renderReclamationsTableOnly() {
+  const wrap = document.getElementById('reclamations-table-wrap');
+  if (!wrap) return;
+
+  const user = state.currentUser;
+  const isEtudiant = user?.role === 'ETUDIANT';
+  const isEnseignant = user?.role === 'ENSEIGNANT';
+  const seenSet = getSeenNotifsSet();
+  const rf = state.reclamationFilters;
+
+  let filtered = getBaseReclamationsForUser();
+
+  if (!isEtudiant && rf.classe) {
+    filtered = filtered.filter(r => r.etudiantClasse === rf.classe);
+  }
+  if (rf.statut) {
+    filtered = filtered.filter(r => r.statut === rf.statut);
+  }
+  if (rf.typeNote) {
+    filtered = filtered.filter(r => r.typeNote === rf.typeNote);
+  }
+  if (rf.onlyUnread) {
+    filtered = filtered.filter(r => !seenSet.has(`${r.id}_${r.statut}`));
+  }
+  if (rf.search) {
+    const q = rf.search.toLowerCase().trim();
+    filtered = filtered.filter(r =>
+      (r.etudiantNom && r.etudiantNom.toLowerCase().includes(q)) ||
+      (r.etudiantClasse && r.etudiantClasse.toLowerCase().includes(q)) ||
+      (r.matiereIntitule && r.matiereIntitule.toLowerCase().includes(q)) ||
+      (r.matiereCode && r.matiereCode.toLowerCase().includes(q)) ||
+      (r.motif && r.motif.toLowerCase().includes(q))
+    );
   }
 
   if (filtered.length === 0) {
-    html += `<div style="text-align:center; padding:2.5rem; background:rgba(255,255,255,0.02); border-radius:8px;">
-      <p style="color:var(--text-muted); font-size:0.88rem;">
-        ${isEnseignant ? `Aucune réclamation enregistrée pour vos matières ${state.reclamationClassFilter ? `dans la classe ${state.reclamationClassFilter}` : ''}.` : 'Aucune réclamation trouvée.'}
+    wrap.innerHTML = `<div style="text-align:center; padding:2.5rem; background:#f8fafc; border-radius:8px; border:1px dashed var(--border-card);">
+      <div style="font-size:1.5rem; margin-bottom:0.4rem;">${rf.onlyUnread ? '✅' : '🔍'}</div>
+      <p style="color:var(--text-muted); font-size:0.88rem; font-weight:600;">
+        ${rf.onlyUnread
+        ? 'Aucune réclamation non vue ! Vous êtes à jour.'
+        : (isEnseignant ? 'Aucune réclamation ne correspond aux filtres sélectionnés.' : 'Aucune réclamation trouvée.')}
       </p>
     </div>`;
-    container.innerHTML = html;
     return;
   }
 
-  html += `<div class="table-responsive">
+  let tableHtml = `<div class="table-responsive">
     <table class="table-custom">
       <thead>
         <tr>
@@ -464,8 +898,11 @@ function renderReclamationsTab() {
   `;
 
   filtered.forEach(r => {
+    const recKey = `${r.id}_${r.statut}`;
+    const isUnseen = !seenSet.has(recKey);
+
     let statutLabel = 'En attente';
-    let statutClass = 'badge-rachat';
+    let statutClass = 'badge-gray';
     if (r.statut === 'ACCEPTEE') {
       statutLabel = 'Acceptée (Note rectifiée)';
       statutClass = 'badge-admis';
@@ -474,8 +911,8 @@ function renderReclamationsTab() {
       statutClass = 'badge-ajourne';
     }
 
-    html += `
-      <tr>
+    tableHtml += `
+      <tr style="${isUnseen ? 'background:#eff6ff;' : ''}">
         ${!isEtudiant ? `<td><strong>${r.etudiantNom}</strong> <small style="color:var(--text-dim);">(${r.etudiantClasse || ''})</small></td>` : ''}
         <td>
           ${isEtudiant
@@ -485,29 +922,69 @@ function renderReclamationsTab() {
         <td><span class="badge badge-gray">${r.typeNote}</span></td>
         <td><strong>${r.noteActuelle !== null ? r.noteActuelle.toFixed(2) : '-'} / 20</strong></td>
         <td style="max-width:240px; font-size:0.8rem; color:var(--text-muted);">${r.motif}</td>
-        <td><span class="badge ${statutClass}">${statutLabel}</span></td>
+        <td>
+          <span class="badge ${statutClass}">${statutLabel}</span>
+          ${isUnseen ? '<span class="badge badge-code" style="margin-left:0.25rem; font-size:0.65rem;">Nouveau</span>' : ''}
+        </td>
         <td style="max-width:240px; font-size:0.8rem;">
           ${r.reponse ? `<div style="color:var(--primary);">${r.reponse}</div><small style="color:var(--text-dim);">Par : ${r.traitePar || '-'}</small>` : '<span style="color:var(--text-dim);">En attente d\'examen</span>'}
         </td>
         <td>
-          ${(!isEtudiant && r.statut === 'EN_ATTENTE') ? `
-            <button class="btn btn-primary btn-sm" onclick="ouvrirTraiterReclamationModal('${r.id}')">
-              Traiter
-            </button>
-          ` : `
-            <span style="font-size:0.75rem; color:var(--text-dim);">${r.dateTraitement ? 'Clôturée' : 'En cours'}</span>
-          `}
+          <div style="display:flex; gap:0.35rem; align-items:center; flex-wrap:wrap;">
+            ${(!isEtudiant && r.statut === 'EN_ATTENTE') ? `
+              <button class="btn btn-primary btn-sm" onclick="ouvrirTraiterReclamationModal('${r.id}')">
+                Traiter
+              </button>
+            ` : ''}
+            ${isUnseen ? `
+              <button class="btn btn-secondary btn-sm" onclick="marquerReclamationVue('${recKey}')" title="Marquer comme vue">
+                👁️ Vue
+              </button>
+            ` : `<span style="font-size:0.74rem; color:var(--text-dim);">${r.dateTraitement ? '✓ Vue / Clôturée' : '✓ Vue'}</span>`}
+          </div>
         </td>
       </tr>
     `;
   });
 
-  html += `</tbody></table></div>`;
-  container.innerHTML = html;
+  tableHtml += `</tbody></table></div>`;
+  wrap.innerHTML = tableHtml;
 }
 
-function filtrerReclamationsParClasse(classe) {
-  state.reclamationClassFilter = classe;
+function appliquerFiltresReclamations() {
+  const searchEl = document.getElementById('rec-filter-search');
+  const classeEl = document.getElementById('rec-filter-classe');
+  const statutEl = document.getElementById('rec-filter-statut');
+  const typeEl = document.getElementById('rec-filter-type');
+
+  state.reclamationFilters.search = searchEl ? searchEl.value : '';
+  state.reclamationFilters.classe = classeEl ? classeEl.value : '';
+  state.reclamationFilters.statut = statutEl ? statutEl.value : '';
+  state.reclamationFilters.typeNote = typeEl ? typeEl.value : '';
+
+  renderReclamationsTableOnly();
+}
+
+function toggleFiltreReclamationsNonVues() {
+  state.reclamationFilters.onlyUnread = !state.reclamationFilters.onlyUnread;
+  renderReclamationsTab();
+}
+
+function marquerReclamationVue(recKey) {
+  const seenSet = getSeenNotifsSet();
+  seenSet.add(recKey);
+  saveSeenNotifsSet(seenSet);
+  renderNotifications();
+  renderReclamationsTab();
+}
+
+function marquerToutesReclamationsVues() {
+  marquerToutesNotifsLues();
+  renderReclamationsTab();
+}
+
+function reinitialiserFiltresReclamations() {
+  state.reclamationFilters = { classe: '', statut: '', typeNote: '', onlyUnread: false, search: '' };
   renderReclamationsTab();
 }
 
@@ -522,6 +999,19 @@ function filtrerEtudiantsParCycle(cycle) {
 
 function filtrerEtudiantsParClasse(classe) {
   state.activeClassFilter = classe || '';
+  renderEtudiantsTab();
+}
+
+function reinitialiserFiltresEtudiants() {
+  state.activeCycleFilter = 'ALL';
+  state.activeClassFilter = '';
+  state.searchQuery = '';
+  const cycleSel = document.getElementById('etudiants-filter-cycle');
+  const classeSel = document.getElementById('etudiants-filter-classe');
+  const searchInp = document.getElementById('global-search');
+  if (cycleSel) cycleSel.value = 'ALL';
+  if (classeSel) classeSel.value = '';
+  if (searchInp) searchInp.value = '';
   renderEtudiantsTab();
 }
 
@@ -544,6 +1034,20 @@ function renderEtudiantsTab() {
   }
 
   let filtered = state.etudiants;
+  const hasEtudFilter =
+    (state.activeCycleFilter && state.activeCycleFilter !== 'ALL') ||
+    Boolean(state.activeClassFilter) ||
+    Boolean((state.searchQuery || '').trim());
+
+  if (!hasEtudFilter) {
+    tbody.innerHTML = `<tr><td colspan="6" style="text-align:center; padding: 2.5rem; color: var(--text-muted);">
+      <div style="font-size:1.5rem; margin-bottom:0.4rem;">🔍</div>
+      <strong>Veuillez appliquer un filtre pour afficher les étudiants</strong>
+      <div style="font-size:0.8rem; color:var(--text-dim); margin-top:0.25rem;">Choisissez un cycle, une promotion ou saisissez un nom / matricule dans la barre de recherche.</div>
+    </td></tr>`;
+    return;
+  }
+
   if (state.activeCycleFilter && state.activeCycleFilter !== 'ALL') {
     filtered = filtered.filter(e => matchCycleHelper(e.classe, state.activeCycleFilter));
   }
@@ -553,7 +1057,7 @@ function renderEtudiantsTab() {
   if (state.searchQuery) {
     const q = state.searchQuery.toLowerCase().trim();
     filtered = filtered.filter(e =>
-        (e.nom && e.nom.toLowerCase().includes(q)) ||
+      (e.nom && e.nom.toLowerCase().includes(q)) ||
       (e.prenom && e.prenom.toLowerCase().includes(q)) ||
       (e.numeroEtudiant && e.numeroEtudiant.toLowerCase().includes(q)) ||
       (e.classe && e.classe.toLowerCase().includes(q)) ||
@@ -694,6 +1198,19 @@ function renderMatieresTab() {
 
   const { niveau, section, semestre, search } = state.matieresFilters || {};
 
+  const hasMatFilter = Boolean(niveau || section || semestre || search);
+  const countBadge = document.getElementById('matieres-count-badge');
+
+  if (!hasMatFilter) {
+    if (countBadge) countBadge.textContent = `Filtre requis (${(state.matieres || []).length} disponibles)`;
+    tbody.innerHTML = `<tr><td colspan="8" style="text-align:center; padding: 2.5rem; color:var(--text-muted);">
+      <div style="font-size:1.5rem; margin-bottom:0.4rem;">🔍</div>
+      <strong>Veuillez sélectionner un filtre pour afficher les matières</strong>
+      <div style="font-size:0.8rem; color:var(--text-dim); margin-top:0.25rem;">Sélectionnez un niveau, une section, un semestre ou lancez une recherche.</div>
+    </td></tr>`;
+    return;
+  }
+
   const filtered = (state.matieres || []).filter(m => {
     const cls = m.classe || '';
     const parts = cls.split('-');
@@ -706,11 +1223,7 @@ function renderMatieresTab() {
     if (section && !matchSectionHelper(cls, section)) return false;
 
     // Filtre Semestre
-    if (semestre) {
-      const s = String(m.semestre || '');
-      if (semestre === '1' && !['1', 'S1', 'S3', 'S5'].includes(s)) return false;
-      if (semestre === '2' && !['2', 'S2', 'S4', 'S6'].includes(s)) return false;
-    }
+    if (semestre && !matchSemestreHelper(m.semestre, semestre)) return false;
 
     // Filtre Recherche
     if (search) {
@@ -724,7 +1237,6 @@ function renderMatieresTab() {
     return true;
   });
 
-  const countBadge = document.getElementById('matieres-count-badge');
   if (countBadge) {
     countBadge.textContent = `${filtered.length} Matière${filtered.length > 1 ? 's' : ''}`;
   }
@@ -756,7 +1268,7 @@ function renderMatieresTab() {
             🎓 ${m.classe || `${mNiveau}-${mSection}`}
           </span>
         </td>
-        <td><strong style="color:white; font-family:var(--font-mono);">Coef. ${m.coefficient}</strong></td>
+        <td><strong style="color:var(--text-main); font-family:var(--font-mono);">Coef. ${m.coefficient}</strong></td>
         <td><strong style="color:#38bdf8; font-family:var(--font-mono);">${m.credits}</strong> ECTS</td>
         <td>
           <span class="badge ${m.hasTP ? 'badge-admis' : (m.regime === 'CC' ? 'badge-code' : 'badge-gray')}" style="font-size:0.75rem; letter-spacing:0.02em;">
@@ -811,7 +1323,7 @@ async function ouvrirStatsMatiereModal(matiereId) {
     modalBody.innerHTML = `
       <div style="margin-bottom:1.25rem;">
         <div style="font-size:0.8rem; color:var(--text-muted);">
-          Enseignant responsable : <strong style="color:white;">${matiere.enseignant || 'Non assigné'}</strong> • Coef : <strong>${matiere.coefficient}</strong> • Crédits : <strong>${matiere.credits} ECTS</strong>
+          Enseignant responsable : <strong style="color:var(--text-main);">${matiere.enseignant || 'Non assigné'}</strong> • Coef : <strong>${matiere.coefficient}</strong> • Crédits : <strong>${matiere.credits} ECTS</strong>
         </div>
       </div>
 
@@ -843,8 +1355,8 @@ async function ouvrirStatsMatiereModal(matiereId) {
       </div>
 
       <!-- Détail par type d'évaluation -->
-      <div style="background:rgba(255,255,255,0.02); border:1px solid var(--border-card); border-radius:var(--radius-sm); padding:1rem;">
-        <div style="font-size:0.8rem; font-weight:700; color:white; margin-bottom:0.75rem;">Moyennes par Épreuve :</div>
+      <div style="background:#f8fafc; border:1px solid var(--border-card); border-radius:var(--radius-sm); padding:1rem;">
+        <div style="font-size:0.8rem; font-weight:700; color:var(--text-main); margin-bottom:0.75rem;">Moyennes par Épreuve :</div>
         <div style="display:flex; justify-content:space-between; font-size:0.82rem; margin-bottom:0.5rem; padding-bottom:0.4rem; border-bottom:1px dashed var(--border-card);">
           <span style="color:var(--text-muted);">Contrôle Continu (DS - 20%) :</span>
           <strong>${stats.moyDS !== null ? stats.moyDS.toFixed(2) + ' / 20' : 'Aucune saisie'}</strong>
@@ -928,28 +1440,26 @@ function basculerModeNotes(mode) {
 // WORKFLOW HIÉRARCHIQUE (CLASSE -> MATIÈRE ENSEIGNÉE -> ROSTER ÉTUDIANTS)
 // ------------------------------------------------------------
 function renderWorkflowClasseMatiere() {
-  const containerPills = document.getElementById('workflow-classe-pills');
-  const containerCards = document.getElementById('workflow-matieres-cards');
+  const classeSelect = document.getElementById('workflow-classe-select');
+  const matiereSelect = document.getElementById('workflow-matiere-select');
   const teacherNote = document.getElementById('workflow-teacher-note');
   const rosterContainer = document.getElementById('workflow-students-roster-container');
 
-  if (!containerPills || !containerCards || !rosterContainer) return;
+  if (!classeSelect || !matiereSelect || !rosterContainer) return;
 
   const user = state.currentUser;
   const isEnseignant = user?.role === 'ENSEIGNANT';
-  const isAdmin = user?.role === 'ADMIN';
 
   // Étape 1 : Classes disponibles (filtrées pour l'enseignant ou complètes pour l'admin)
   let classes = [];
   if (isEnseignant) {
     const teacherMatieres = getTeacherMatieresList(user);
-    const teacherClasses = Array.from(new Set(teacherMatieres.map(m => m.classe).filter(Boolean)));
-    classes = teacherClasses;
+    classes = Array.from(new Set(teacherMatieres.map(m => m.classe).filter(Boolean))).sort();
   } else {
     const classSet = new Set(['L1-INFO', 'L2-INFO', 'L3-INFO', 'ING1-INFO', 'ING2-GL', 'M1-GL', 'M1-SPI']);
     state.matieres.forEach(m => { if (m.classe) classSet.add(m.classe); });
     state.etudiants.forEach(e => { if (e.classe) classSet.add(e.classe); });
-    classes = Array.from(classSet);
+    classes = Array.from(classSet).sort();
   }
 
   if (!state.workflowClasse || !classes.includes(state.workflowClasse)) {
@@ -957,70 +1467,54 @@ function renderWorkflowClasseMatiere() {
   }
 
   if (classes.length === 0) {
-    containerPills.innerHTML = `<div style="color:var(--text-muted); font-size:0.85rem;">Aucune classe assignée.</div>`;
-    containerCards.innerHTML = '';
-    rosterContainer.innerHTML = '';
+    classeSelect.innerHTML = `<option value="">Aucune classe assignée</option>`;
+    matiereSelect.innerHTML = `<option value="">Aucune matière</option>`;
+    rosterContainer.innerHTML = `<div style="text-align:center; padding:2rem; color:var(--text-muted);">Aucune classe assignée.</div>`;
     return;
   }
 
-  containerPills.innerHTML = classes.map(cls => `
-    <button type="button" 
-            class="class-pill-btn ${state.workflowClasse === cls ? 'active' : ''}" 
-            onclick="choisirClasseWorkflow('${cls}')">
-      🏫 Promotion ${cls}
-    </button>
+  classeSelect.innerHTML = classes.map(cls => `
+    <option value="${cls}" ${state.workflowClasse === cls ? 'selected' : ''}>🏫 Promotion ${cls}</option>
   `).join('');
 
-  // Étape 2 : Matières de cette classe (Filtrées selon rôle Enseignant vs Admin)
+  // Étape 2 : Matières de cette classe
   let classMatieres = state.matieres.filter(m => !m.classe || m.classe === state.workflowClasse);
 
   if (isEnseignant) {
     const teacherMatieres = getTeacherMatieresList(user);
     const teacherMatIds = new Set(teacherMatieres.map(m => m.id));
     classMatieres = classMatieres.filter(m => teacherMatIds.has(m.id));
-
     if (teacherNote) {
-      teacherNote.innerHTML = `👨‍🏫 Enseignant : <strong style="color:white;">${user.nom}</strong> • <span style="color:#38bdf8;">Uniquement vos cours assignés (${classMatieres.length})</span>`;
+      teacherNote.innerHTML = `👨‍🏫 <strong>${user.nom}</strong> • <span style="color:var(--primary);">${classMatieres.length} matière(s)</span>`;
     }
   } else {
     if (teacherNote) {
-      teacherNote.innerHTML = `🏛️ Scolarité : <strong style="color:white;">Accès Administration Centrale</strong> • Gestion et saisie de toutes les matières (${classMatieres.length})`;
+      teacherNote.innerHTML = `🏛️ Scolarité • <span style="color:var(--primary);">${classMatieres.length} matière(s)</span>`;
     }
   }
 
   if (classMatieres.length === 0) {
-    containerCards.innerHTML = `
-      <div style="grid-column:1/-1; padding:1.5rem; background:rgba(255,255,255,0.02); border-radius:8px; border:1px dashed var(--border-card); text-align:center;">
+    matiereSelect.innerHTML = `<option value="">Aucune matière dans cette classe</option>`;
+    rosterContainer.innerHTML = `
+      <div style="padding:1.5rem; background:#f8fafc; border-radius:8px; border:1px dashed var(--border-card); text-align:center;">
         <p style="color:var(--text-muted); font-size:0.88rem; margin:0;">
-          ${isEnseignant ? `Vous n'avez pas de matière sous votre responsabilité dans la promotion ${state.workflowClasse}.` : `Aucune matière enregistrée dans la promotion ${state.workflowClasse}.`}
+          ${isEnseignant ? `Vous n'avez pas de matière dans la promotion ${state.workflowClasse}.` : `Aucune matière enregistrée dans la promotion ${state.workflowClasse}.`}
         </p>
       </div>
     `;
-    rosterContainer.innerHTML = '';
     return;
   }
 
-  // Vérifier si la matière sélectionnée existe toujours dans la liste filtrée
   const exists = classMatieres.some(m => m.id === state.workflowMatiereId);
   if (!exists || !state.workflowMatiereId) {
     state.workflowMatiereId = classMatieres[0].id;
   }
 
-  containerCards.innerHTML = classMatieres.map(m => {
-    const isSelected = m.id === state.workflowMatiereId;
-    return `
-      <div class="matiere-card-btn ${isSelected ? 'active' : ''}" onclick="choisirMatiereWorkflow('${m.id}')">
-        <div class="mat-title">${m.intitule}</div>
-        <div class="mat-meta">
-          <span class="badge badge-code">${m.code}</span>
-          <span>Coef ${m.coefficient}</span>
-          <span>${m.credits} ECTS</span>
-          ${m.hasTP ? '<span class="badge badge-admis" style="font-size:0.65rem;">Avec TP</span>' : '<span class="badge badge-gray" style="font-size:0.65rem;">Sans TP</span>'}
-        </div>
-        ${isAdmin ? `<div style="font-size:0.72rem; color:var(--text-dim); margin-top:0.35rem;">Resp : ${m.enseignant || 'Non assigné'}</div>` : ''}
-      </div>
-    `;
-  }).join('');
+  matiereSelect.innerHTML = classMatieres.map(m => `
+    <option value="${m.id}" ${m.id === state.workflowMatiereId ? 'selected' : ''}>
+      ${m.code} — ${m.intitule} (Coef ${m.coefficient} • ${m.credits} ECTS${m.hasTP ? ' • TP' : ''})
+    </option>
+  `).join('');
 
   // Étape 3 : Liste des Étudiants et Saisie des Notes
   const currentMatiere = state.matieres.find(m => m.id === state.workflowMatiereId);
@@ -1033,7 +1527,7 @@ function renderWorkflowClasseMatiere() {
 
   if (studentsInClass.length === 0) {
     rosterContainer.innerHTML = `
-      <div style="padding:2.5rem; text-align:center; background:rgba(255,255,255,0.02); border-radius:8px; border:1px solid var(--border-card); margin-top:1rem;">
+      <div style="padding:2.5rem; text-align:center; background:#f8fafc; border-radius:8px; border:1px solid var(--border-card); margin-top:1rem;">
         <p style="color:var(--text-muted); margin:0;">Aucun étudiant inscrit et actif dans la promotion ${state.workflowClasse}.</p>
       </div>
     `;
@@ -1043,17 +1537,17 @@ function renderWorkflowClasseMatiere() {
   const hasTp = Boolean(currentMatiere.hasTP);
 
   let html = `
-    <div style="background:rgba(255,255,255,0.02); border:1px solid var(--border-card); border-radius:var(--radius-md); padding:1.25rem; margin-top:0.75rem;">
+    <div style="background:#f8fafc; border:1px solid var(--border-card); border-radius:var(--radius-md); padding:1.25rem; margin-top:0.75rem;">
       <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:1rem; margin-bottom:1rem; padding-bottom:0.75rem; border-bottom:1px solid var(--border-card);">
         <div>
-          <h3 style="font-size:1.1rem; color:white; margin:0; display:flex; align-items:center; gap:0.5rem; flex-wrap:wrap;">
+          <h3 style="font-size:1.1rem; color:var(--text-main); margin:0; display:flex; align-items:center; gap:0.5rem; flex-wrap:wrap;">
             <span>Feuille d'Évaluation :</span>
             <span style="color:#38bdf8;">${currentMatiere.intitule}</span>
             <span class="badge badge-code">${currentMatiere.code}</span>
           </h3>
           <div style="font-size:0.78rem; color:var(--text-muted); margin-top:0.25rem;">
-            Promotion : <strong style="color:white;">${state.workflowClasse}</strong> (${studentsInClass.length} étudiants) • 
-            Formule LMD : <strong style="color:white;">${hasTp ? 'Examen (70%) + DS (20%) + TP (10%)' : 'Examen (80%) + DS (20%)'}</strong> • Coef : ${currentMatiere.coefficient}
+            Promotion : <strong style="color:var(--text-main);">${state.workflowClasse}</strong> (${studentsInClass.length} étudiants) • 
+            Formule LMD : <strong style="color:var(--text-main);">${hasTp ? 'Examen (70%) + DS (20%) + TP (10%)' : 'Examen (80%) + DS (20%)'}</strong> • Coef : ${currentMatiere.coefficient}
           </div>
         </div>
 
@@ -1180,7 +1674,7 @@ function renderWorkflowClasseMatiere() {
 
       <div style="display:flex; justify-content:space-between; align-items:center; margin-top:1.25rem; padding-top:1rem; border-top:1px solid var(--border-card); flex-wrap:wrap; gap:1rem;">
         <div style="font-size:0.8rem; color:var(--text-muted);">
-          Total étudiants : <strong style="color:white;">${studentsInClass.length}</strong> • Échelle de notation légale : 0.00 à 20.00 / 20
+          Total étudiants : <strong style="color:var(--text-main);">${studentsInClass.length}</strong> • Échelle de notation légale : 0.00 à 20.00 / 20
         </div>
         <div>
           <button class="btn btn-primary" onclick="sauvegarderNotesClasseMatiere()">
@@ -1437,9 +1931,9 @@ function renderGrilleSelectorAndActiveStudent() {
     const container = document.getElementById('student-grid-sheet-container');
     if (container) {
       container.innerHTML = `
-        <div style="text-align:center; padding:3rem 1.5rem; background:rgba(255,255,255,0.02); border-radius:var(--radius-md); border:1px solid var(--border-card);">
+        <div style="text-align:center; padding:3rem 1.5rem; background:#f8fafc; border-radius:var(--radius-md); border:1px solid var(--border-card);">
           <div style="font-size:2rem; margin-bottom:0.75rem;">🔍</div>
-          <h3 style="color:white; font-size:1.05rem; margin-bottom:0.5rem;">Aucun étudiant trouvé</h3>
+          <h3 style="color:var(--text-main); font-size:1.05rem; margin-bottom:0.5rem;">Aucun étudiant trouvé</h3>
           <p style="color:var(--text-muted); font-size:0.85rem; max-width:420px; margin:0 auto 1.25rem;">
             Aucun dossier étudiant actif ne correspond aux filtres appliqués (Classe: ${state.notesFilters.classe || 'Toutes'}, Recherche: "${state.notesFilters.search || '-'}").
           </p>
@@ -1530,7 +2024,7 @@ function genererLignesTableauGrille(matieresList, isEnseignant = false) {
           data-semestre="${m.semestre || 1}"
           data-current-moyenne="${moyVal}">
         <td>
-          <div style="font-weight:600; color:white;">${m.intitule}</div>
+          <div style="font-weight:600; color:var(--text-main);">${m.intitule}</div>
           <div style="font-size:0.75rem; color:var(--text-muted); display:flex; gap:0.4rem; align-items:center; margin-top:0.2rem; flex-wrap:wrap;">
             <span class="badge badge-code" style="font-size:0.7rem;">${m.code}</span>
             <span>Semestre ${m.semestre || 1}</span>
@@ -1703,12 +2197,12 @@ async function chargerGrilleNotesEtudiant(etudiantId) {
               ${(etud.prenom || 'E').charAt(0).toUpperCase()}
             </div>
             <div>
-              <h3 style="color:white; font-size:1.15rem; margin:0; display:flex; align-items:center; gap:0.5rem;">
+              <h3 style="color:var(--text-main); font-size:1.15rem; margin:0; display:flex; align-items:center; gap:0.5rem;">
                 ${etud.nom.toUpperCase()} ${etud.prenom}
                 <span class="badge ${statutBadgeClass}">${delib.statut}</span>
               </h3>
               <div style="font-size:0.8rem; color:var(--text-muted); margin-top:0.2rem;">
-                N° Inscription : <strong style="color:white;">${etud.numeroEtudiant || 'ETU-N/A'}</strong> • Promotion : <strong style="color:white;">${etud.classe}</strong> • Email : ${etud.email}
+                N° Inscription : <strong style="color:var(--text-main);">${etud.numeroEtudiant || 'ETU-N/A'}</strong> • Promotion : <strong style="color:var(--text-main);">${etud.classe}</strong> • Email : ${etud.email}
               </div>
             </div>
           </div>
@@ -1724,7 +2218,7 @@ async function chargerGrilleNotesEtudiant(etudiantId) {
         </div>
 
         <!-- Barre de Bascule Période / Semestre pour la feuille de notes -->
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:1.25rem; flex-wrap:wrap; gap:0.75rem; background:rgba(255,255,255,0.02); padding:0.6rem 1rem; border-radius:var(--radius-sm); border:1px solid var(--border-card);">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:1.25rem; flex-wrap:wrap; gap:0.75rem; background:#f8fafc; padding:0.6rem 1rem; border-radius:var(--radius-sm); border:1px solid var(--border-card);">
           <div style="display:flex; align-items:center; gap:0.5rem; flex-wrap:wrap;">
             <span style="font-size:0.75rem; color:var(--text-muted); font-weight:700; text-transform:uppercase;">Vue Période :</span>
             <button id="btn-grille-view-annuel" class="btn ${state.grilleSemestreVue === 'ANNUEL' ? 'btn-primary' : 'btn-secondary'} btn-sm" onclick="filtrerGrilleSemestre('ANNUEL')">
@@ -1755,7 +2249,7 @@ async function chargerGrilleNotesEtudiant(etudiantId) {
         html += `
           <div style="background:rgba(245, 158, 11, 0.08); border:1px solid rgba(245, 158, 11, 0.25); border-radius:var(--radius-md); padding:1.5rem; text-align:center; color:#fbbf24;">
             <div style="font-size:1.8rem; margin-bottom:0.5rem;">ℹ️</div>
-            <h4 style="color:white; margin-bottom:0.25rem;">Aucune matière assignée</h4>
+            <h4 style="color:var(--text-main); margin-bottom:0.25rem;">Aucune matière assignée</h4>
             <p style="font-size:0.85rem; margin:0;">
               Vous n'avez pas de matière sous votre responsabilité dans la promotion <strong>${etud.classe}</strong> pour cet étudiant.
             </p>
@@ -1887,7 +2381,7 @@ async function chargerGrilleNotesEtudiant(etudiantId) {
       const s2CredsTot = delib.semestre2?.creditsTotaux ?? matieresS2.reduce((acc, m) => acc + m.credits, 0);
 
       html += `
-        <div style="margin-bottom:1.25rem; padding:0.65rem 1rem; background:rgba(255, 255, 255, 0.02); border:1px solid var(--border-card); border-radius:var(--radius-sm); font-size:0.82rem; color:var(--text-main); display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem;">
+        <div style="margin-bottom:1.25rem; padding:0.65rem 1rem; background:#f8fafc; border:1px solid var(--border-card); border-radius:var(--radius-sm); font-size:0.82rem; color:var(--text-main); display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem;">
           <div>
             🏛️ <strong>Administration Scolarité</strong> : Vue complète du dossier académique scindé en <strong>Semestre 1 & Semestre 2</strong>.
           </div>
@@ -1906,7 +2400,7 @@ async function chargerGrilleNotesEtudiant(etudiantId) {
             </div>
             <div style="display:flex; gap:1rem; align-items:center; font-size:0.83rem;">
               <div>Moyenne S1 : <strong id="live-s1-gpa" style="color:#38bdf8; font-family:var(--font-mono); font-size:0.95rem;">${s1Moy.toFixed(2)} / 20</strong></div>
-              <div>Crédits S1 : <strong id="live-s1-creds" style="color:white; font-family:var(--font-mono);">${s1Creds} / ${s1CredsTot} ECTS</strong></div>
+              <div>Crédits S1 : <strong id="live-s1-creds" style="color:var(--text-main); font-family:var(--font-mono);">${s1Creds} / ${s1CredsTot} ECTS</strong></div>
             </div>
           </div>
 
@@ -1941,7 +2435,7 @@ async function chargerGrilleNotesEtudiant(etudiantId) {
             </div>
             <div style="display:flex; gap:1rem; align-items:center; font-size:0.83rem;">
               <div>Moyenne S2 : <strong id="live-s2-gpa" style="color:#38bdf8; font-family:var(--font-mono); font-size:0.95rem;">${s2Moy.toFixed(2)} / 20</strong></div>
-              <div>Crédits S2 : <strong id="live-s2-creds" style="color:white; font-family:var(--font-mono);">${s2Creds} / ${s2CredsTot} ECTS</strong></div>
+              <div>Crédits S2 : <strong id="live-s2-creds" style="color:var(--text-main); font-family:var(--font-mono);">${s2Creds} / ${s2CredsTot} ECTS</strong></div>
             </div>
           </div>
 
@@ -1967,7 +2461,7 @@ async function chargerGrilleNotesEtudiant(etudiantId) {
         </div>
 
         <!-- Synthèse Annuelle Globale -->
-        <div id="grille-annuel-block" class="grid-live-footer" style="margin-top:1.5rem; background:rgba(255,255,255,0.03); border:1px solid var(--border-card); border-radius:var(--radius-md); padding:1.25rem 1.5rem; display:${state.grilleSemestreVue === 'ANNUEL' ? 'flex' : 'none'};">
+        <div id="grille-annuel-block" class="grid-live-footer" style="margin-top:1.5rem; background:#f8fafc; border:1px solid var(--border-card); border-radius:var(--radius-md); padding:1.25rem 1.5rem; display:${state.grilleSemestreVue === 'ANNUEL' ? 'flex' : 'none'};">
           <div style="display:flex; align-items:center; gap:1.5rem; flex-wrap:wrap;">
             <div>
               <div style="font-size:0.72rem; text-transform:uppercase; color:var(--text-muted); font-weight:700; letter-spacing:0.05em;">Moyenne Générale Annuelle</div>
@@ -1978,7 +2472,7 @@ async function chargerGrilleNotesEtudiant(etudiantId) {
 
             <div>
               <div style="font-size:0.72rem; text-transform:uppercase; color:var(--text-muted); font-weight:700; letter-spacing:0.05em;">Crédits ECTS Validés (S1 + S2)</div>
-              <div id="grid-live-credits" style="font-size:1.15rem; font-weight:800; color:white; margin-top:0.35rem;">
+              <div id="grid-live-credits" style="font-size:1.15rem; font-weight:800; color:var(--text-main); margin-top:0.35rem;">
                 ${delib.creditsValides} / ${delib.creditsTotaux} ECTS
               </div>
             </div>
@@ -2336,13 +2830,7 @@ function majSelecteursFiltresNotes(resetValues = false) {
     matieresList = matieresList.filter(m => m.classe === state.notesFilters.classe);
   }
   if (state.notesFilters.semestre) {
-    const sem = String(state.notesFilters.semestre);
-    matieresList = matieresList.filter(m => {
-      const s = String(m.semestre || '');
-      if (sem === '1') return ['1', 'S1', 'S3', 'S5'].includes(s);
-      if (sem === '2') return ['2', 'S2', 'S4', 'S6'].includes(s);
-      return s === sem;
-    });
+    matieresList = matieresList.filter(m => matchSemestreHelper(m.semestre, state.notesFilters.semestre));
   }
 
   if (matiereSelect) {
@@ -2355,6 +2843,23 @@ function majSelecteursFiltresNotes(resetValues = false) {
 function renderJournalNotes() {
   const tbody = document.getElementById('notes-table-body');
   if (!tbody) return;
+
+  const hasNotesFilter = Boolean(
+    state.notesFilters.classe ||
+    state.notesFilters.matiere ||
+    state.notesFilters.semestre ||
+    state.notesFilters.type ||
+    state.notesFilters.search
+  );
+
+  if (!hasNotesFilter) {
+    tbody.innerHTML = `<tr><td colspan="7" style="text-align:center; padding: 2.5rem; color: var(--text-muted);">
+      <div style="font-size:1.5rem; margin-bottom:0.4rem;">🔍</div>
+      <strong>Veuillez appliquer un filtre pour afficher le journal des notes</strong>
+      <div style="font-size:0.8rem; color:var(--text-dim); margin-top:0.25rem;">Sélectionnez une classe, un semestre, une matière, une épreuve ou recherchez un étudiant.</div>
+    </td></tr>`;
+    return;
+  }
 
   const user = state.currentUser;
   const isEnseignant = user && user.role === 'ENSEIGNANT';
@@ -2599,7 +3104,7 @@ function renderDeliberationsContent() {
     <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:1.25rem; flex-wrap:wrap; gap:1rem; padding-bottom:1rem; border-bottom:1px solid var(--border-card);">
       <div>
         <div style="display:flex; align-items:center; gap:0.6rem;">
-          <h2 style="font-size:1.25rem; color:white; margin:0;">🏆 Procès-Verbal Officiel des Délibérations</h2>
+          <h2 style="font-size:1.25rem; color:var(--text-main); margin:0;">🏆 Procès-Verbal Officiel des Délibérations</h2>
           <span class="badge badge-admis">${totalEtud} Étudiant(s)</span>
         </div>
         <p style="font-size:0.8rem; color:var(--text-muted); margin-top:0.25rem;">
@@ -2619,19 +3124,19 @@ function renderDeliberationsContent() {
 
     <!-- BANDEAU DES MINI-STATISTIQUES DU PV SÉLECTIONNÉ -->
     <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:0.75rem; margin-bottom:1.25rem;">
-      <div style="background:rgba(255,255,255,0.02); border:1px solid var(--border-card); border-radius:var(--radius-sm); padding:0.75rem 1rem;">
+      <div style="background:#f8fafc; border:1px solid var(--border-card); border-radius:var(--radius-sm); padding:0.75rem 1rem;">
         <div style="font-size:0.72rem; color:var(--text-muted); text-transform:uppercase; font-weight:700;">Effectif Délibéré</div>
-        <div style="font-size:1.25rem; font-weight:800; color:white; margin-top:0.2rem;">${totalEtud} <span style="font-size:0.8rem; font-weight:400; color:var(--text-dim);">étudiants</span></div>
+        <div style="font-size:1.25rem; font-weight:800; color:var(--text-main); margin-top:0.2rem;">${totalEtud} <span style="font-size:0.8rem; font-weight:400; color:var(--text-dim);">étudiants</span></div>
       </div>
-      <div style="background:rgba(255,255,255,0.02); border:1px solid var(--border-card); border-radius:var(--radius-sm); padding:0.75rem 1rem;">
+      <div style="background:#f8fafc; border:1px solid var(--border-card); border-radius:var(--radius-sm); padding:0.75rem 1rem;">
         <div style="font-size:0.72rem; color:var(--text-muted); text-transform:uppercase; font-weight:700;">Taux de Réussite</div>
         <div style="font-size:1.25rem; font-weight:800; color:#34d399; margin-top:0.2rem;">${tauxReussite}% <span style="font-size:0.8rem; font-weight:400; color:var(--text-dim);">(${totalAdmis} admis)</span></div>
       </div>
-      <div style="background:rgba(255,255,255,0.02); border:1px solid var(--border-card); border-radius:var(--radius-sm); padding:0.75rem 1rem;">
+      <div style="background:#f8fafc; border:1px solid var(--border-card); border-radius:var(--radius-sm); padding:0.75rem 1rem;">
         <div style="font-size:0.72rem; color:var(--text-muted); text-transform:uppercase; font-weight:700;">Moyenne Sélection (${filters.semestre})</div>
         <div style="font-size:1.25rem; font-weight:800; color:#38bdf8; margin-top:0.2rem;">${gpaMoy} <span style="font-size:0.8rem; font-weight:400; color:var(--text-dim);">/ 20</span></div>
       </div>
-      <div style="background:rgba(255,255,255,0.02); border:1px solid var(--border-card); border-radius:var(--radius-sm); padding:0.75rem 1rem;">
+      <div style="background:#f8fafc; border:1px solid var(--border-card); border-radius:var(--radius-sm); padding:0.75rem 1rem;">
         <div style="font-size:0.72rem; color:var(--text-muted); text-transform:uppercase; font-weight:700;">Période Délibérée</div>
         <div style="font-size:1.05rem; font-weight:700; color:#fbbf24; margin-top:0.3rem;">
           ${filters.semestre === 'S1' ? '📅 Semestre 1' : (filters.semestre === 'S2' ? '📅 Semestre 2' : '🏆 Année Complète')}
@@ -2639,102 +3144,81 @@ function renderDeliberationsContent() {
       </div>
     </div>
 
-    <!-- BLOC DES FILTRES MULTI-NIVEAUX DEMANDÉS PAR L'UTILISATEUR -->
-    <div style="background:rgba(255,255,255,0.03); border:1px solid var(--border-card); border-radius:var(--radius-md); padding:1rem 1.25rem; margin-bottom:1.5rem;">
-      
-      <!-- 1. FILTRE CYCLE DE FORMATION (MASTER, INGENIEUR, LICENCE) -->
-      <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:0.75rem; flex-wrap:wrap; gap:0.5rem;">
-        <div style="display:flex; align-items:center; gap:0.5rem; flex-wrap:wrap;">
-          <span style="font-size:0.75rem; color:var(--text-muted); font-weight:700; text-transform:uppercase; min-width:85px;">1. Cycle :</span>
-          <button class="btn ${filters.cycle === 'ALL' ? 'btn-primary' : 'btn-secondary'} btn-sm" onclick="setDelibCycle('ALL')">
-            🏛️ Tous les Cycles
-          </button>
-          <button class="btn ${filters.cycle === 'MASTER' ? 'btn-primary' : 'btn-secondary'} btn-sm" onclick="setDelibCycle('MASTER')">
-            🔬 Mastères (Pro & Recherche)
-          </button>
-          <button class="btn ${filters.cycle === 'INGENIEUR' ? 'btn-primary' : 'btn-secondary'} btn-sm" onclick="setDelibCycle('INGENIEUR')">
-            ⚙️ Cycles d'Ingénieurs
-          </button>
-          <button class="btn ${filters.cycle === 'LICENCE' ? 'btn-primary' : 'btn-secondary'} btn-sm" onclick="setDelibCycle('LICENCE')">
-            🎓 Licences LMD
-          </button>
-        </div>
+    <!-- BARRE DE FILTRES SIMPLIFIÉE -->
+    <div class="filter-bar" style="margin-bottom:1.25rem;">
+      <input type="text"
+             id="delib-filter-search"
+             class="search-box"
+             style="flex:1; min-width:190px;"
+             placeholder="🔍 Nom, prénom ou matricule..."
+             value="${filters.search}"
+             oninput="rechercherDelibEtudiant(this.value)">
 
-        <!-- 3. BASCULE PÉRIODE (ANNUEL, S1, S2) -->
-        <div style="display:flex; align-items:center; gap:0.4rem; background:rgba(0,0,0,0.3); padding:0.25rem 0.5rem; border-radius:var(--radius-sm); border:1px solid var(--border);">
-          <span style="font-size:0.72rem; color:var(--text-muted); font-weight:700; text-transform:uppercase; margin-right:0.3rem;">Période :</span>
-          <button class="btn ${filters.semestre === 'ANNUEL' ? 'btn-primary' : 'btn-secondary'} btn-sm" style="padding:0.25rem 0.65rem; font-size:0.78rem;" onclick="setDelibSemestre('ANNUEL')">
-            ⭐ Annuel (S1 + S2)
-          </button>
-          <button class="btn ${filters.semestre === 'S1' ? 'btn-primary' : 'btn-secondary'} btn-sm" style="padding:0.25rem 0.65rem; font-size:0.78rem;" onclick="setDelibSemestre('S1')">
-            📅 S1 Seul
-          </button>
-          <button class="btn ${filters.semestre === 'S2' ? 'btn-primary' : 'btn-secondary'} btn-sm" style="padding:0.25rem 0.65rem; font-size:0.78rem;" onclick="setDelibSemestre('S2')">
-            📅 S2 Seul
-          </button>
-        </div>
-      </div>
+      <select class="filter-select" onchange="setDelibCycle(this.value)" title="Cycle">
+        <option value="ALL" ${filters.cycle === 'ALL' ? 'selected' : ''}>Tous cycles</option>
+        <option value="LICENCE" ${filters.cycle === 'LICENCE' ? 'selected' : ''}>🎓 Licences</option>
+        <option value="INGENIEUR" ${filters.cycle === 'INGENIEUR' ? 'selected' : ''}>⚙️ Ingénieurs</option>
+        <option value="MASTER" ${filters.cycle === 'MASTER' ? 'selected' : ''}>🔬 Mastères</option>
+      </select>
 
-      <!-- 2. FILTRE NIVEAU D'ÉTUDES (L1 SEPARÉ, L2, L3, ING1, ING2, M1) -->
-      <div style="display:flex; align-items:center; gap:0.5rem; flex-wrap:wrap; margin-bottom:0.85rem; padding-top:0.6rem; border-top:1px dashed var(--border);">
-        <span style="font-size:0.75rem; color:var(--text-muted); font-weight:700; text-transform:uppercase; min-width:85px;">2. Niveau :</span>
-        <button class="btn ${filters.niveau === 'ALL' ? 'btn-primary' : 'btn-secondary'} btn-sm" onclick="setDelibNiveau('ALL')">Tous Niveaux</button>
-        <button class="btn ${filters.niveau === 'L1' ? 'btn-primary' : 'btn-secondary'} btn-sm" onclick="setDelibNiveau('L1')" title="Licence 1">🎓 L1 (Licence 1)</button>
-        <button class="btn ${filters.niveau === 'L2' ? 'btn-primary' : 'btn-secondary'} btn-sm" onclick="setDelibNiveau('L2')" title="Licence 2">L2</button>
-        <button class="btn ${filters.niveau === 'L3' ? 'btn-primary' : 'btn-secondary'} btn-sm" onclick="setDelibNiveau('L3')" title="Licence 3">L3</button>
-        <button class="btn ${filters.niveau === 'ING1' ? 'btn-primary' : 'btn-secondary'} btn-sm" onclick="setDelibNiveau('ING1')" title="Cycle Ingénieur 1">ING1</button>
-        <button class="btn ${filters.niveau === 'ING2' ? 'btn-primary' : 'btn-secondary'} btn-sm" onclick="setDelibNiveau('ING2')" title="Cycle Ingénieur 2">ING2</button>
-        <button class="btn ${filters.niveau === 'M1' ? 'btn-primary' : 'btn-secondary'} btn-sm" onclick="setDelibNiveau('M1')" title="Mastère 1">M1 (Mastère 1)</button>
-      </div>
+      <select class="filter-select" onchange="setDelibNiveau(this.value)" title="Niveau">
+        <option value="ALL" ${filters.niveau === 'ALL' ? 'selected' : ''}>Tous niveaux</option>
+        <option value="L1" ${filters.niveau === 'L1' ? 'selected' : ''}>L1</option>
+        <option value="L2" ${filters.niveau === 'L2' ? 'selected' : ''}>L2</option>
+        <option value="L3" ${filters.niveau === 'L3' ? 'selected' : ''}>L3</option>
+        <option value="ING1" ${filters.niveau === 'ING1' ? 'selected' : ''}>ING1</option>
+        <option value="ING2" ${filters.niveau === 'ING2' ? 'selected' : ''}>ING2</option>
+        <option value="M1" ${filters.niveau === 'M1' ? 'selected' : ''}>M1</option>
+      </select>
 
-      <!-- 3. FILTRES DÉROULANTS : SECTION & PROMOTION SPÉCIFIQUE + RECHERCHE ÉTUDIANT -->
-      <div style="display:flex; align-items:center; gap:0.75rem; flex-wrap:wrap; padding-top:0.6rem; border-top:1px dashed var(--border);">
-        <div style="display:flex; align-items:center; gap:0.4rem;">
-          <label style="font-size:0.78rem; color:var(--text-muted); font-weight:600;">Section / Filière :</label>
-          <select id="delib-filter-section" class="filter-select" onchange="changerFiltreDelibSection(this.value)">
-            <option value="ALL" ${filters.section === 'ALL' ? 'selected' : ''}>Toutes les sections</option>
-            <option value="INFO" ${filters.section === 'INFO' ? 'selected' : ''}>💻 Informatique (INFO/GLSI)</option>
-            <option value="SISE" ${filters.section === 'SISE' ? 'selected' : ''}>📡 Systèmes Intelligents & Syst. Embarqués (SISE)</option>
-            <option value="EEA" ${filters.section === 'EEA' ? 'selected' : ''}>⚡ Électronique, Électrotechnique & Auto (EEA)</option>
-            <option value="GC" ${filters.section === 'GC' ? 'selected' : ''}>🏗️ Génie Civil (GC)</option>
-            <option value="GM" ${filters.section === 'GM' ? 'selected' : ''}>⚙️ Génie Mécanique (GM)</option>
-            <option value="EMT" ${filters.section === 'EMT' ? 'selected' : ''}>🔧 Électromécanique (EMT)</option>
-            <option value="GEFC" ${filters.section === 'GEFC' ? 'selected' : ''}>🏢 Génie Énergétique & Fluides (GEFC)</option>
-            <option value="GL" ${filters.section === 'GL' ? 'selected' : ''}>💻 Génie Logiciel (GL Ing/Mastère)</option>
-            <option value="SPI" ${filters.section === 'SPI' ? 'selected' : ''}>🌐 Systèmes Pervasifs & IoT (SPI)</option>
-          </select>
-        </div>
+      <select id="delib-filter-section" class="filter-select" onchange="changerFiltreDelibSection(this.value)" title="Section">
+        <option value="ALL" ${filters.section === 'ALL' ? 'selected' : ''}>Toutes sections</option>
+        <option value="INFO" ${filters.section === 'INFO' ? 'selected' : ''}>Informatique (GLSI)</option>
+        <option value="SISE" ${filters.section === 'SISE' ? 'selected' : ''}>SISE</option>
+        <option value="EEA" ${filters.section === 'EEA' ? 'selected' : ''}>EEA</option>
+        <option value="GC" ${filters.section === 'GC' ? 'selected' : ''}>Génie Civil</option>
+        <option value="GM" ${filters.section === 'GM' ? 'selected' : ''}>Génie Mécanique</option>
+        <option value="EMT" ${filters.section === 'EMT' ? 'selected' : ''}>Électromécanique</option>
+        <option value="GEFC" ${filters.section === 'GEFC' ? 'selected' : ''}>Génie Énergétique</option>
+        <option value="GL" ${filters.section === 'GL' ? 'selected' : ''}>Génie Logiciel</option>
+        <option value="SPI" ${filters.section === 'SPI' ? 'selected' : ''}>SPI</option>
+      </select>
 
-        <div style="display:flex; align-items:center; gap:0.4rem;">
-          <label style="font-size:0.78rem; color:var(--text-muted); font-weight:600;">Promotion :</label>
-          <select id="delib-filter-classe" class="filter-select" onchange="changerFiltreDelibClasse(this.value)">
-            <option value="ALL" ${filters.classe === 'ALL' ? 'selected' : ''}>Toutes les promotions</option>
-            ${Array.from(new Set(globalDeliberationsCache.map(d => d.etudiant.classe).filter(Boolean))).sort().map(c => `
-              <option value="${c}" ${filters.classe === c ? 'selected' : ''}>${c}</option>
-            `).join('')}
-          </select>
-        </div>
+      <select id="delib-filter-classe" class="filter-select" onchange="changerFiltreDelibClasse(this.value)" title="Promotion">
+        <option value="ALL" ${filters.classe === 'ALL' ? 'selected' : ''}>Toutes classes</option>
+        ${Array.from(new Set(globalDeliberationsCache.map(d => d.etudiant.classe).filter(Boolean))).sort().map(c => `
+          <option value="${c}" ${filters.classe === c ? 'selected' : ''}>${c}</option>
+        `).join('')}
+      </select>
 
-        <div style="flex:1; min-width:220px;">
-          <input type="text" 
-                 id="delib-filter-search" 
-                 class="search-box" 
-                 style="width:100%;" 
-                 placeholder="🔍 Filtrer par nom, prénom ou N° d'inscription..." 
-                 value="${filters.search}" 
-                 oninput="rechercherDelibEtudiant(this.value)">
-        </div>
+      <select class="filter-select" onchange="setDelibSemestre(this.value)" title="Période">
+        <option value="ANNUEL" ${filters.semestre === 'ANNUEL' ? 'selected' : ''}>⭐ Annuel</option>
+        <option value="S1" ${filters.semestre === 'S1' ? 'selected' : ''}>📅 Semestre 1</option>
+        <option value="S2" ${filters.semestre === 'S2' ? 'selected' : ''}>📅 Semestre 2</option>
+      </select>
 
-        <button class="btn btn-secondary btn-sm" onclick="reinitialiserFiltresDelib()" title="Réinitialiser tous les filtres du PV">
-          ↺ Réinitialiser
-        </button>
-      </div>
-
+      <button class="btn btn-secondary btn-sm" onclick="reinitialiserFiltresDelib()" title="Réinitialiser">
+        ↺ Reset
+      </button>
     </div>
 
     <!-- CONTENEUR DES RÉSULTATS PAR SECTION / FORMATION -->
     <div id="deliberations-tables-container">
-      ${genererSectionsDeliberationHtml(list, filters)}
+      ${(
+      (filters.cycle && filters.cycle !== 'ALL') ||
+      (filters.niveau && filters.niveau !== 'ALL') ||
+      (filters.section && filters.section !== 'ALL') ||
+      (filters.classe && filters.classe !== 'ALL') ||
+      Boolean((filters.search || '').trim())
+    ) ? genererSectionsDeliberationHtml(list, filters) : `
+        <div style="text-align:center; padding:3rem; background:#f8fafc; border-radius:var(--radius-md); border:1px dashed var(--border-card);">
+          <div style="font-size:2rem; margin-bottom:0.5rem;">🔍</div>
+          <h3 style="color:var(--univ-navy); font-size:1.05rem; margin-bottom:0.35rem;">Veuillez sélectionner un filtre pour afficher les délibérations</h3>
+          <p style="color:var(--text-muted); font-size:0.84rem; max-width:460px; margin:0 auto;">
+            Choisissez un cycle, un niveau, une section, une classe ou recherchez un étudiant ci-dessus.
+          </p>
+        </div>
+      `}
     </div>
   `;
 
@@ -2797,9 +3281,9 @@ function reinitialiserFiltresDelib() {
 function genererSectionsDeliberationHtml(deliberationsList, filters) {
   if (deliberationsList.length === 0) {
     return `
-      <div style="text-align:center; padding:3rem; background:rgba(255,255,255,0.02); border-radius:var(--radius-md); border:1px solid var(--border-card);">
+      <div style="text-align:center; padding:3rem; background:#f8fafc; border-radius:var(--radius-md); border:1px solid var(--border-card);">
         <div style="font-size:2rem; margin-bottom:0.75rem;">🔍</div>
-        <h3 style="color:white; font-size:1.1rem; margin-bottom:0.4rem;">Aucun étudiant trouvé</h3>
+        <h3 style="color:var(--text-main); font-size:1.1rem; margin-bottom:0.4rem;">Aucun étudiant trouvé</h3>
         <p style="color:var(--text-muted); font-size:0.85rem; max-width:450px; margin:0 auto 1.25rem;">
           Aucun dossier d'étudiant ne correspond à la combinaison de filtres sélectionnée (Cycle: ${filters.cycle}, Niveau: ${filters.niveau}, Période: ${filters.semestre}).
         </p>
@@ -2912,10 +3396,10 @@ function genererTableauGroupeHtml(groupe, semestre) {
   }
 
   return `
-    <div style="background:rgba(255,255,255,0.02); border:1px solid var(--border-card); border-radius:var(--radius-md); padding:1.25rem; margin-bottom:1.5rem;">
+    <div style="background:#f8fafc; border:1px solid var(--border-card); border-radius:var(--radius-md); padding:1.25rem; margin-bottom:1.5rem;">
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:1rem; padding-bottom:0.75rem; border-bottom:1px solid var(--border-card); flex-wrap:wrap; gap:0.5rem;">
         <div>
-          <h3 style="color:white; font-size:1.05rem; margin:0; display:flex; align-items:center; gap:0.6rem;">
+          <h3 style="color:var(--text-main); font-size:1.05rem; margin:0; display:flex; align-items:center; gap:0.6rem;">
             <span>${groupe.titre}</span>
             <span class="badge ${groupe.badgeClass}">${groupe.items.length} Étudiants</span>
           </h3>
@@ -3040,74 +3524,6 @@ function genererLigneEtudiantDelibHtml(d, index, semestre) {
       <td style="text-align:center;">${actionsHtml}</td>
     </tr>
   `;
-}
-
-// ------------------------------------------------------------
-// G. OUTILS TECHNIQUES & AUDIT (SOAP & OPENAPI)
-// ------------------------------------------------------------
-function renderServicesTechTab() {
-  const studentSelect = document.getElementById('soap-student-select');
-  if (studentSelect && state.etudiants.length > 0) {
-    studentSelect.innerHTML = state.etudiants
-      .filter(e => e.isActive !== false)
-      .map(e => `<option value="${e.id}">${e.prenom} ${e.nom} (${e.classe})</option>`)
-      .join('');
-  }
-  updateSoapPreviewXml();
-  verifierStatutMongo();
-}
-
-function updateSoapPreviewXml() {
-  const op = document.getElementById('soap-operation-select')?.value || 'CalculerMoyenneEtudiant';
-  const etudiantId = document.getElementById('soap-student-select')?.value || 'etud_1';
-  const previewBox = document.getElementById('soap-request-xml');
-  if (!previewBox) return;
-
-  const xml = `<?xml version="1.0" encoding="UTF-8"?>
-<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:soap="http://univ.tn/scolarite/soap">
-  <soapenv:Body>
-    <soap:${op}Request>
-      <etudiantId>${etudiantId}</etudiantId>
-    </soap:${op}Request>
-  </soapenv:Body>
-</soapenv:Envelope>`;
-
-  previewBox.textContent = xml;
-}
-
-async function executerRequeteSoap() {
-  const op = document.getElementById('soap-operation-select')?.value || 'CalculerMoyenneEtudiant';
-  const etudiantId = document.getElementById('soap-student-select')?.value || 'etud_1';
-  const responseBox = document.getElementById('soap-response-xml');
-
-  if (responseBox) responseBox.textContent = 'Envoi de la requête SOAP en cours...';
-
-  const envelope = `<?xml version="1.0" encoding="UTF-8"?>
-<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:soap="http://univ.tn/scolarite/soap">
-  <soapenv:Body>
-    <soap:${op}Request>
-      <etudiantId>${etudiantId}</etudiantId>
-    </soap:${op}Request>
-  </soapenv:Body>
-</soapenv:Envelope>`;
-
-  try {
-    const res = await fetch('/soap', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'text/xml; charset=utf-8',
-        'SOAPAction': `http://univ.tn/scolarite/soap/${op}`
-      },
-      body: envelope
-    });
-
-    const xmlText = await res.text();
-    if (responseBox) responseBox.textContent = xmlText;
-    showToast('Réponse SOAP 1.1 reçue avec succès', 'success');
-  } catch (err) {
-    if (responseBox) responseBox.textContent = 'Erreur SOAP : ' + err.message;
-    showToast('Erreur communication SOAP', 'error');
-  }
 }
 
 // ============================================================
@@ -3760,17 +4176,93 @@ async function telechargerExportCSV() {
 // ============================================================
 // 9. BIS. CATALOGUE DES PLANS D'ETUDES OFFICIELS ISSAT (31 Plans / 504 Matières)
 // ============================================================
+function getPlansForStudentClasse(classe, allPlans) {
+  if (!classe) return allPlans;
+  const cls = classe.toUpperCase();
+
+  const exactKeyMap = {
+    'L1-INFO': '1ere/GLSI.pdf',
+    'L2-INFO': '2eme/GLSI.pdf',
+    'L3-INFO': '3eme/GLSI.pdf',
+    'L1-SISE': '1ere/SISE.pdf',
+    'L2-SISE': '2eme/SISE.pdf',
+    'L3-SISE': '3eme/SISE.pdf',
+    'L1-EEA': '1ere/EEA.pdf',
+    'L2-EEA-AII': '2eme/EEA.pdf',
+    'L2-EEA-EI': '2eme/EEA2.pdf',
+    'L2-EEA-SE': '2eme/EEA3.pdf',
+    'L3-EEA-AII': '3eme/EEA.pdf',
+    'L3-EEA-EI': '3eme/EEA2.pdf',
+    'L3-EEA-SE': '3eme/EEA3.pdf',
+    'L1-GCTC': '1ere/GCTC.pdf',
+    'L2-GCB': '2eme/GCB.pdf',
+    'L2-GCP': '2eme/GCP.pdf',
+    'L3-GLB': '3eme/GLB.pdf',
+    'L3-GCP': '3eme/GCP.pdf',
+    'L1-GMTC': '1ere/GMTC.pdf',
+    'L2-GMCP': '2eme/GMCP.pdf',
+    'L2-GMP': '2eme/GMP.pdf',
+    'L3-GMCP': '3eme/GMCP.pdf',
+    'L3-GMP': '3eme/GMP.pdf',
+    'L1-EMT': '1ere/EMT.pdf',
+    'L2-EMMA': '2eme/EMMA.pdf',
+    'L2-EMMI': '2eme/EMMI.pdf',
+    'L3-EMMA': '3eme/EMMA.pdf',
+    'L3-EMMI': '3eme/EMMI.pdf',
+    'L1-GEFC': '1ere/GEFC.pdf',
+    'L2-GEFC': '2eme/GEFC.pdf',
+    'L3-GEFC': '3eme/GEFC.pdf'
+  };
+
+  const targetKey = exactKeyMap[cls];
+  if (targetKey) {
+    const matched = allPlans.filter(p => p.key === targetKey);
+    if (matched.length > 0) return matched;
+  }
+
+  // Fallback pour ING1, ING2, M1 : construire le plan officiel de sa classe depuis state.matieres
+  const classMats = (state.matieres || []).filter(m => (m.classe || '').toUpperCase() === cls);
+  if (classMats.length > 0) {
+    return [{
+      key: `custom_${cls}`,
+      annee: cls.split('-')[0] || cls,
+      departement: "Sciences de l'Informatique",
+      specialite: `Promotion ${cls}`,
+      filiere: `Plan d'Études Officiel — ${cls}`,
+      count: classMats.length,
+      matieres: classMats.map(m => ({
+        semestre: Number(m.semestre) || 1,
+        code: m.code,
+        intitule: m.intitule,
+        uniteEnseignement: m.uniteEnseignement || 'UE Fondamentale',
+        credits: m.credits || 3,
+        coefficient: m.coefficient || 1.5,
+        hasTP: Boolean(m.hasTP),
+        regime: m.regime || 'RM',
+        formule: m.formule || (m.hasTP ? '(DS+2TP+7EX)/10' : '(3DS+7EX)/10')
+      }))
+    }];
+  }
+
+  return [];
+}
+
+function getBasePlansForCurrentUser() {
+  const user = state.currentUser;
+  if (user && user.role === 'ETUDIANT') {
+    const etud = (state.etudiants || []).find(e => e.id === user.etudiantId);
+    const studentClasse = etud?.classe || user.classe || 'L3-INFO';
+    return getPlansForStudentClasse(studentClasse, state.plansEtudes || []);
+  }
+  return state.plansEtudes || [];
+}
+
 async function fetchPlansEtudes() {
   try {
     const res = await apiFetch('/plans-etudes');
     if (res.success && res.data) {
       state.plansEtudes = res.data;
-      state.filteredPlans = [...res.data];
-
-      const badgePlans = document.getElementById('badge-total-plans-count');
-      const badgeMat = document.getElementById('badge-total-matieres-count');
-      if (badgePlans) badgePlans.textContent = `${res.totalPlans || res.data.length} Plans Officiels`;
-      if (badgeMat) badgeMat.textContent = `${res.totalMatieres || 504} Matières Répertoriées`;
+      state.filteredPlans = getBasePlansForCurrentUser();
     }
   } catch (err) {
     console.error('Erreur chargement plans d\'études :', err);
@@ -3778,11 +4270,15 @@ async function fetchPlansEtudes() {
 }
 
 function filtrerPlansEtudes() {
-  const dept = (document.getElementById('filter-plan-dept')?.value || '').toLowerCase();
-  const annee = (document.getElementById('filter-plan-annee')?.value || '').toLowerCase();
+  const user = state.currentUser;
+  const isEtudiant = user && user.role === 'ETUDIANT';
+  const dept = isEtudiant ? '' : (document.getElementById('filter-plan-dept')?.value || '').toLowerCase();
+  const annee = isEtudiant ? '' : (document.getElementById('filter-plan-annee')?.value || '').toLowerCase();
   const search = (document.getElementById('filter-plan-search')?.value || '').toLowerCase();
 
-  state.filteredPlans = state.plansEtudes.filter(p => {
+  const basePlans = getBasePlansForCurrentUser();
+
+  state.filteredPlans = basePlans.filter(p => {
     if (dept && (!p.departement || !p.departement.toLowerCase().includes(dept))) return false;
     if (annee && (!p.annee || p.annee.toLowerCase() !== annee)) return false;
     if (search) {
@@ -3815,12 +4311,50 @@ function renderPlansEtudesTab() {
   const container = document.getElementById('container-plans-etudes-list');
   if (!container) return;
 
+  const user = state.currentUser;
+  const isEtudiant = user && user.role === 'ETUDIANT';
+
+  // Masquer les filtres département/année pour l'étudiant (il ne voit que sa propre section)
+  const deptSel = document.getElementById('filter-plan-dept');
+  const anneeSel = document.getElementById('filter-plan-annee');
+  if (deptSel) deptSel.style.display = isEtudiant ? 'none' : 'inline-block';
+  if (anneeSel) anneeSel.style.display = isEtudiant ? 'none' : 'inline-block';
+
+  // S'assurer que les plans affichés respectent le rôle
+  if (isEtudiant && !(document.getElementById('filter-plan-search')?.value || '').trim()) {
+    state.filteredPlans = getBasePlansForCurrentUser();
+  }
+
+  const badgePlans = document.getElementById('badge-total-plans-count');
+  const badgeMat = document.getElementById('badge-total-matieres-count');
+  const totalMats = (state.filteredPlans || []).reduce((s, p) => s + (p.matieres ? p.matieres.length : 0), 0);
+  if (badgePlans) badgePlans.textContent = isEtudiant ? `Votre Section (${state.filteredPlans.length} Plan)` : `${state.filteredPlans.length} Plans Officiels`;
+  if (badgeMat) badgeMat.textContent = `${totalMats} Matières`;
+
+  if (!isEtudiant) {
+    const hasPlanFilter = Boolean(
+      (deptSel?.value || '').trim() ||
+      (anneeSel?.value || '').trim() ||
+      (document.getElementById('filter-plan-search')?.value || '').trim()
+    );
+    if (!hasPlanFilter) {
+      container.innerHTML = `
+        <div style="text-align:center; padding:3rem; background:#f8fafc; border-radius:var(--radius-md); border:1px dashed var(--border-card);">
+          <div style="font-size:2rem; margin-bottom:0.5rem;">📑</div>
+          <div style="color:var(--univ-navy); font-weight:700; font-size:1rem;">Veuillez sélectionner un filtre pour consulter les plans d'études</div>
+          <div style="font-size:0.82rem; color:var(--text-muted); margin-top:0.3rem;">Choisissez un département, une année ou recherchez une matière ci-dessus.</div>
+        </div>
+      `;
+      return;
+    }
+  }
+
   if (!state.filteredPlans || state.filteredPlans.length === 0) {
     container.innerHTML = `
-      <div style="text-align:center; padding:3rem; background:var(--bg-card); border-radius:var(--radius-md); border:1px dashed var(--border-card);">
+      <div style="text-align:center; padding:3rem; background:#ffffff; border-radius:var(--radius-md); border:1px dashed var(--border-card);">
         <div style="font-size:2rem; margin-bottom:0.5rem;">🔍</div>
-        <div style="color:white; font-weight:600;">Aucun plan d'études ne correspond à vos filtres</div>
-        <div style="font-size:0.8rem; color:var(--text-muted); margin-top:0.3rem;">Essayez de réinitialiser la recherche ou de sélectionner un autre département.</div>
+        <div style="color:var(--text-main); font-weight:600;">Aucun plan d'études ne correspond à vos filtres</div>
+        <div style="font-size:0.8rem; color:var(--text-muted); margin-top:0.3rem;">Essayez de réinitialiser la recherche.</div>
       </div>
     `;
     return;
@@ -3857,15 +4391,15 @@ function renderPlansEtudesTab() {
       return `
         <div style="margin-top:1rem;">
           <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.5rem;">
-            <h5 style="color:#38bdf8; font-size:0.88rem; font-weight:700;">📌 ${semLabel} (${mats.length} Matières)</h5>
+            <h5 style="color:var(--primary); font-size:0.88rem; font-weight:700;">📌 ${semLabel} (${mats.length} Matières)</h5>
             <span style="font-size:0.75rem; color:var(--text-muted);">
               Total Semestre : <strong>${mats.reduce((s, m) => s + m.credits, 0)} ECTS</strong> | Coef <strong>${mats.reduce((s, m) => s + m.coefficient, 0)}</strong>
             </span>
           </div>
-          <div class="table-responsive" style="border:1px solid var(--border-card); border-radius:var(--radius-sm); overflow:hidden;">
-            <table class="table" style="font-size:0.8rem; margin:0;">
+          <div class="table-responsive">
+            <table class="table-custom" style="font-size:0.8rem; margin:0;">
               <thead>
-                <tr style="background:#090d16;">
+                <tr>
                   <th style="width:75px;">Code</th>
                   <th>Matière & Unité d'Enseignement (UE)</th>
                   <th style="text-align:center; width:65px;">Cours</th>
@@ -3874,7 +4408,7 @@ function renderPlansEtudesTab() {
                   <th style="text-align:center; width:70px;">Crédits</th>
                   <th style="text-align:center; width:65px;">Coef</th>
                   <th style="text-align:center; width:75px;">Régime</th>
-                  <th style="width:140px;">Formule de Calcul</th>
+                  <th style="width:140px;">Formule</th>
                 </tr>
               </thead>
               <tbody>
@@ -3882,21 +4416,21 @@ function renderPlansEtudesTab() {
                   <tr>
                     <td><span class="badge badge-code" style="font-size:0.72rem;">${m.code}</span></td>
                     <td>
-                      <div style="font-weight:600; color:white;">${m.intitule}</div>
+                      <div style="font-weight:600; color:var(--text-main);">${m.intitule}</div>
                       <div style="font-size:0.7rem; color:var(--text-muted);">${m.uniteEnseignement || 'UE Générale'}</div>
                     </td>
                     <td style="text-align:center; color:var(--text-muted);">${m.hc !== undefined ? m.hc.toFixed(2) : '-'}</td>
                     <td style="text-align:center; color:var(--text-muted);">${m.htd !== undefined ? m.htd.toFixed(2) : '-'}</td>
                     <td style="text-align:center; color:var(--text-muted);">${m.htp !== undefined ? m.htp.toFixed(2) : '-'}</td>
-                    <td style="text-align:center; font-weight:600; color:#38bdf8;">${m.credits}</td>
-                    <td style="text-align:center; font-weight:600; color:#f59e0b;">${m.coefficient}</td>
+                    <td style="text-align:center; font-weight:700; color:var(--primary);">${m.credits}</td>
+                    <td style="text-align:center; font-weight:700; color:#d97706;">${m.coefficient}</td>
                     <td style="text-align:center;">
-                      <span class="badge ${m.regime === 'CC' ? 'badge-primary' : (m.regime === 'SOUT' ? 'badge-admis' : 'badge-gray')}" style="font-size:0.68rem;">
+                      <span class="badge ${m.regime === 'CC' ? 'badge-code' : (m.regime === 'SOUT' ? 'badge-admis' : 'badge-gray')}" style="font-size:0.68rem;">
                         ${m.regime}
                       </span>
                     </td>
                     <td>
-                      <code style="font-size:0.72rem; color:#34d399; background:rgba(52,211,153,0.08); padding:0.15rem 0.35rem; border-radius:3px;">
+                      <code style="font-size:0.72rem; color:#15803d; background:#dcfce7; padding:0.15rem 0.4rem; border-radius:4px; font-weight:600;">
                         ${m.formule || '(3DS+7EX)/10'}
                       </code>
                     </td>
@@ -3909,40 +4443,42 @@ function renderPlansEtudesTab() {
       `;
     };
 
+    const expandByDefault = isEtudiant || state.filteredPlans.length === 1;
+
     return `
-      <div style="background:var(--bg-card); border:1px solid var(--border-card); border-radius:var(--radius-md); overflow:hidden; transition:border-color 0.2s;">
+      <div style="background:#ffffff; border:1px solid var(--border-card); border-radius:var(--radius-md); overflow:hidden; box-shadow:var(--shadow-card);">
         <!-- Entête de la fiche plan -->
-        <div style="padding:1rem 1.25rem; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:1rem; cursor:pointer; background:#0b101c;" onclick="togglePlanDetails('${cleanId}')">
+        <div style="padding:1rem 1.25rem; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:1rem; cursor:pointer; background:#f8fafc;" onclick="togglePlanDetails('${cleanId}')">
           <div style="display:flex; align-items:center; gap:0.85rem;">
             <div style="font-size:1.75rem;">${icon}</div>
             <div>
               <div style="display:flex; align-items:center; gap:0.5rem; flex-wrap:wrap;">
-                <span class="badge badge-primary" style="font-size:0.75rem;">${plan.departement}</span>
-                <span class="badge badge-gray" style="font-size:0.75rem;">${anneeLabel}</span>
-                <span class="badge badge-code" style="font-size:0.72rem;">${plan.specialite}</span>
+                <span class="badge badge-code" style="font-size:0.74rem;">${plan.departement}</span>
+                <span class="badge badge-gray" style="font-size:0.74rem;">${anneeLabel}</span>
+                <span class="badge badge-admis" style="font-size:0.72rem;">${plan.specialite}</span>
               </div>
-              <h3 style="color:white; font-size:1rem; font-weight:700; margin-top:0.35rem;">
+              <h3 style="color:var(--univ-navy); font-size:1rem; font-weight:800; margin-top:0.35rem;">
                 ${plan.filiere}
               </h3>
               <div style="font-size:0.75rem; color:var(--text-muted); margin-top:0.15rem;">
-                Document Source : <code style="color:#94a3b8;">${plan.file}</code> • <strong>${plan.count} Matières</strong> au total
+                ${plan.file ? `Document : <code>${plan.file}</code> • ` : ''}<strong>${plan.count || plan.matieres.length} Matières</strong>
               </div>
             </div>
           </div>
 
           <div style="display:flex; align-items:center; gap:1rem;">
             <div style="text-align:right;">
-              <div style="font-size:0.85rem; font-weight:700; color:#38bdf8;">${totalCredits} ECTS</div>
-              <div style="font-size:0.75rem; color:var(--text-muted);">Coef Total : ${totalCoef}</div>
+              <div style="font-size:0.88rem; font-weight:800; color:var(--primary);">${totalCredits} ECTS</div>
+              <div style="font-size:0.74rem; color:var(--text-muted);">Coef Total : ${totalCoef}</div>
             </div>
             <button class="btn btn-secondary btn-sm" id="plan-arrow-${cleanId}" style="pointer-events:none;">
-              ▼ Voir les matières
+              ${expandByDefault ? '▲ Réduire' : '▼ Voir les matières'}
             </button>
           </div>
         </div>
 
         <!-- Corps détaillé avec les matières du plan (Accordéon) -->
-        <div id="plan-body-${cleanId}" style="display:none; padding:1.25rem; background:rgba(0,0,0,0.2); border-top:1px solid var(--border-card);">
+        <div id="plan-body-${cleanId}" style="display:${expandByDefault ? 'block' : 'none'}; padding:1.25rem; background:#ffffff; border-top:1px solid var(--border-card);">
           ${s1Matieres.length > 0 ? renderMatieresTable(s1Matieres, `Semestre Impair (${plan.annee === '1ere' ? 'S1' : (plan.annee === '2eme' ? 'S3' : 'S5')})`) : ''}
           ${s2Matieres.length > 0 ? renderMatieresTable(s2Matieres, `Semestre Pair (${plan.annee === '1ere' ? 'S2' : (plan.annee === '2eme' ? 'S4' : 'S6')})`) : ''}
         </div>
@@ -3964,15 +4500,6 @@ function setupEventListeners() {
     });
   });
 
-  document.querySelectorAll('.filter-class-btn').forEach(btn => {
-    btn.addEventListener('click', () => {
-      document.querySelectorAll('.filter-class-btn').forEach(b => b.classList.remove('active'));
-      btn.classList.add('active');
-      state.activeClassFilter = btn.getAttribute('data-class') || '';
-      renderView();
-    });
-  });
-
   const searchInput = document.getElementById('global-search');
   if (searchInput) {
     searchInput.addEventListener('input', (e) => {
@@ -3986,13 +4513,28 @@ function setupEventListeners() {
   document.getElementById('form-note')?.addEventListener('submit', enregistrerNote);
   document.getElementById('form-depot-rec')?.addEventListener('submit', soumettreReclamation);
   document.getElementById('form-traiter-rec')?.addEventListener('submit', enregistrerTraitementReclamation);
+}
 
-  document.getElementById('soap-operation-select')?.addEventListener('change', updateSoapPreviewXml);
-  document.getElementById('soap-student-select')?.addEventListener('change', updateSoapPreviewXml);
+function toggleMobileSidebar() {
+  const sidebar = document.getElementById('app-sidebar');
+  if (sidebar) sidebar.classList.toggle('open');
 }
 
 function switchTab(tabId) {
   state.currentTab = tabId;
+
+  const titles = {
+    'dashboard': 'Tableau de bord & Statistiques',
+    'bulletin-etudiant': 'Mes résultats',
+    'etudiants': 'Gestion des étudiants',
+    'matieres': 'Gestion des matières',
+    'notes': 'Saisie des notes',
+    'deliberations': 'Délibérations & Classement',
+    'reclamations': 'Réclamations',
+    'plans-etudes': 'Plans d\'Études Officiels'
+  };
+  const topbarTitle = document.getElementById('topbar-page-title');
+  if (topbarTitle) topbarTitle.textContent = titles[tabId] || 'Portail Académique';
 
   document.querySelectorAll('.tab-btn').forEach(btn => {
     btn.classList.toggle('active', btn.getAttribute('data-tab') === tabId);
@@ -4001,6 +4543,9 @@ function switchTab(tabId) {
   document.querySelectorAll('.tab-content-panel').forEach(panel => {
     panel.style.display = panel.id === `tab-panel-${tabId}` ? 'block' : 'none';
   });
+
+  const sidebar = document.getElementById('app-sidebar');
+  if (sidebar) sidebar.classList.remove('open');
 
   renderView();
 }
@@ -4028,55 +4573,4 @@ function showToast(message, type = 'info') {
     toast.style.transition = '0.3s ease';
     setTimeout(() => toast.remove(), 300);
   }, 3500);
-}
-
-// ============================================================
-// 11. GESTION & SEED MONGODB (SUJET 2 - LIVRABLE L5)
-// ============================================================
-async function reinitialiserBaseMongo() {
-  if (!confirm("Voulez-vous réinitialiser et peupler MongoDB avec le jeu d'essai complet (Enseignants, Étudiants, Matières, Sections et Notes) ?")) {
-    return;
-  }
-
-  showToast("Peuplement de MongoDB en cours...", "info");
-
-  try {
-    const res = await apiFetch('/system/reset', { method: 'POST' });
-    if (res.success) {
-      showToast(res.message || "MongoDB peuplé avec succès !", "success");
-      await refreshDonnees();
-      verifierStatutMongo();
-    } else {
-      showToast(res.error || "Erreur lors du peuplement MongoDB", "error");
-    }
-  } catch (err) {
-    showToast("Erreur serveur : " + err.message, "error");
-  }
-}
-
-async function verifierStatutMongo() {
-  try {
-    const res = await apiFetch('/system/mongo-status');
-    if (res.success && res.data) {
-      const st = res.data;
-      const statusText = document.getElementById('mongo-status-text');
-      const countsBadges = document.getElementById('mongo-counts-badges');
-
-      if (statusText) {
-        statusText.innerHTML = `Base : <strong style="color:white;">scolarite_lmd</strong> sur <strong style="color:white;">${st.uri}</strong> • Statut : <strong style="color:${st.connected ? '#34d399' : '#f59e0b'};">${st.connected ? 'Connecté (Live Sync)' : 'Mode Persistant'}</strong>`;
-      }
-
-      if (countsBadges && st.counts) {
-        countsBadges.innerHTML = `
-          <span class="badge badge-admis">${st.counts.utilisateurs} Comptes</span>
-          <span class="badge badge-gray">${st.counts.etudiants} Étudiants</span>
-          <span class="badge badge-gray">${st.counts.matieres} Matières</span>
-          <span class="badge badge-gray">${st.counts.notes} Notes</span>
-          <span class="badge badge-gray">${st.counts.reclamations} Réclamations</span>
-        `;
-      }
-    }
-  } catch (err) {
-    console.warn("Vérification statut MongoDB :", err.message);
-  }
 }

@@ -1,0 +1,296 @@
+<!-- Modal Inscription Étudiant -->
+<div id="modal-etudiant" class="modal-overlay">
+  <div class="modal-card">
+    <div class="modal-head">
+      <h3 id="modal-etudiant-title">Inscrire un Étudiant</h3>
+      <button class="modal-close-btn" onclick="fermerModal('modal-etudiant')">&times;</button>
+    </div>
+    <form id="form-etudiant">
+      <input type="hidden" id="form-etudiant-id">
+      <div class="modal-body">
+        <div class="form-grid-2">
+          <div class="form-field">
+            <label class="form-label">Nom :</label>
+            <input type="text" id="form-etudiant-nom" class="form-control" required placeholder="Ex: Mansouri">
+          </div>
+          <div class="form-field">
+            <label class="form-label">Prénom :</label>
+            <input type="text" id="form-etudiant-prenom" class="form-control" required placeholder="Ex: Sarah">
+          </div>
+        </div>
+
+        <div class="form-grid-2">
+          <div class="form-field">
+            <label class="form-label">Classe / Filière :</label>
+            <select id="form-etudiant-classe" class="form-control" required>
+              <option value="L1-INFO">Licence 1 Informatique (L1-INFO)</option>
+              <option value="L2-INFO">Licence 2 Informatique (L2-INFO)</option>
+              <option value="L3-INFO">Licence 3 Informatique (L3-INFO)</option>
+              <option value="ING1-INFO">Cycle Ingénieur Informatique 1 (ING1-INFO)</option>
+              <option value="ING2-GL">Cycle Ingénieur Génie Logiciel (ING2-GL)</option>
+              <option value="M1-GL">Mastère Pro Génie Logiciel (M1-GL)</option>
+              <option value="M1-SPI">Mastère Recherche Systèmes Pervasifs & IoT (M1-SPI)</option>
+            </select>
+          </div>
+          <div class="form-field">
+            <label class="form-label">Email Universitaire :</label>
+            <input type="email" id="form-etudiant-email" class="form-control" required
+              placeholder="prenom.nom@myuniversity.tn">
+          </div>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn btn-secondary" onclick="fermerModal('modal-etudiant')">Annuler</button>
+        <button type="submit" class="btn btn-primary">Enregistrer</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Modal Matière -->
+<div id="modal-matiere" class="modal-overlay">
+  <div class="modal-card">
+    <div class="modal-head">
+      <h3 id="modal-matiere-title">Ajouter une Matière</h3>
+      <button class="modal-close-btn" onclick="fermerModal('modal-matiere')">&times;</button>
+    </div>
+    <form id="form-matiere">
+      <input type="hidden" id="form-mat-id">
+      <div class="modal-body">
+        <div class="form-grid-2">
+          <div class="form-field">
+            <label class="form-label">Code :</label>
+            <input type="text" id="form-mat-code" class="form-control" required placeholder="Ex: ALGO301"
+              style="text-transform:uppercase;">
+          </div>
+          <div class="form-field">
+            <label class="form-label">Intitulé :</label>
+            <input type="text" id="form-mat-intitule" class="form-control" required
+              placeholder="Ex: Algorithmique Avancée">
+          </div>
+        </div>
+
+        <div class="form-grid-2">
+          <div class="form-field">
+            <label class="form-label">Coefficient :</label>
+            <input type="number" id="form-mat-coef" class="form-control" min="1" max="10" required value="3">
+          </div>
+          <div class="form-field">
+            <label class="form-label">Crédits ECTS :</label>
+            <input type="number" id="form-mat-credits" class="form-control" min="1" max="30" required value="6">
+          </div>
+        </div>
+
+        <div class="form-grid-2">
+          <div class="form-field">
+            <label class="form-label">Enseignant Responsable :</label>
+            <input type="text" id="form-mat-enseignant" class="form-control" placeholder="Dr. Philippe Martin">
+          </div>
+          <div class="form-field">
+            <label class="form-label">Promotion / Classe :</label>
+            <select id="form-mat-classe" class="form-control" required>
+              <option value="L1-INFO">Licence 1 Informatique (L1-INFO)</option>
+              <option value="L2-INFO">Licence 2 Informatique (L2-INFO)</option>
+              <option value="L3-INFO">Licence 3 Informatique (L3-INFO)</option>
+              <option value="ING1-INFO">Cycle Ingénieur Informatique 1 (ING1-INFO)</option>
+              <option value="ING2-GL">Cycle Ingénieur Génie Logiciel (ING2-GL)</option>
+              <option value="M1-GL">Mastère Pro Génie Logiciel (M1-GL)</option>
+              <option value="M1-SPI">Mastère Recherche Systèmes Pervasifs & IoT (M1-SPI)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="form-grid-2">
+          <div class="form-field">
+            <label class="form-label">Semestre Universitaire :</label>
+            <select id="form-mat-semestre" class="form-control" required>
+              <option value="1">Semestre 1 (S1)</option>
+              <option value="2">Semestre 2 (S2)</option>
+            </select>
+          </div>
+          <div class="form-field" style="display:flex; align-items:center; margin-top:1.5rem;">
+            <label style="display:flex; align-items:center; gap:0.5rem; font-size:0.82rem; cursor:pointer;">
+              <input type="checkbox" id="form-mat-hastp" style="accent-color:var(--primary);">
+              <span>Comporte des Travaux Pratiques (TP)</span>
+            </label>
+          </div>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn btn-secondary" onclick="fermerModal('modal-matiere')">Annuler</button>
+        <button type="submit" class="btn btn-primary">Enregistrer</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Modal Note -->
+<div id="modal-note" class="modal-overlay">
+  <div class="modal-card">
+    <div class="modal-head">
+      <h3>Saisie d'une Note</h3>
+      <button class="modal-close-btn" onclick="fermerModal('modal-note')">&times;</button>
+    </div>
+    <form id="form-note">
+      <div class="modal-body">
+        <div class="form-field">
+          <label class="form-label">Étudiant :</label>
+          <select id="form-note-etudiant" class="form-control" required></select>
+        </div>
+
+        <div class="form-field">
+          <label class="form-label">Matière :</label>
+          <select id="form-note-matiere" class="form-control" required></select>
+        </div>
+
+        <div class="form-grid-2">
+          <div class="form-field">
+            <label class="form-label">Épreuve :</label>
+            <select id="form-note-type" class="form-control" required>
+              <option value="EXAMEN">Examen Final</option>
+              <option value="DS">Devoir Surveillé (DS)</option>
+              <option value="TP">Travaux Pratiques (TP)</option>
+            </select>
+          </div>
+
+          <div class="form-field">
+            <label class="form-label">Note sur 20 :</label>
+            <input type="number" id="form-note-valeur" class="form-control" min="0" max="20" step="0.25" required
+              placeholder="Ex: 14.5">
+            <div style="display:flex; gap:0.4rem; margin-top:0.4rem;">
+              <button type="button" class="btn-quick-tag abs"
+                onclick="document.getElementById('form-note-valeur').value='0'" title="Mettre 0 pour absence">Absent
+                (0)</button>
+              <button type="button" class="btn-quick-tag fraude"
+                onclick="document.getElementById('form-note-valeur').value='0'" title="Mettre 0 pour fraude">Fraude /
+                8ach (0)</button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn btn-secondary" onclick="fermerModal('modal-note')">Annuler</button>
+        <button type="submit" class="btn btn-primary">Valider la Note</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Modal Réclamation Étudiant -->
+<div id="modal-depot-reclamation" class="modal-overlay">
+  <div class="modal-card">
+    <div class="modal-head">
+      <h3>Signaler une Erreur sur une Note</h3>
+      <button class="modal-close-btn" onclick="fermerModal('modal-depot-reclamation')">&times;</button>
+    </div>
+    <form id="form-depot-rec">
+      <div class="modal-body">
+        <div class="form-grid-2">
+          <div class="form-field">
+            <label class="form-label">Matière :</label>
+            <select id="form-rec-matiere" class="form-control" required></select>
+          </div>
+          <div class="form-field">
+            <label class="form-label">Épreuve :</label>
+            <select id="form-rec-type" class="form-control" required>
+              <option value="EXAMEN">Examen</option>
+              <option value="DS">Devoir Surveillé</option>
+              <option value="TP">TP</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="form-field">
+          <label class="form-label">Explication détaillée de l'erreur constatée :</label>
+          <textarea id="form-rec-motif" class="form-control" rows="4" required
+            placeholder="Expliquez clairement le problème constaté sur votre copie..."></textarea>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn btn-secondary"
+          onclick="fermerModal('modal-depot-reclamation')">Annuler</button>
+        <button type="submit" class="btn btn-primary">Envoyer la Demande</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Modal Traitement Réclamation -->
+<div id="modal-traiter-reclamation" class="modal-overlay">
+  <div class="modal-card">
+    <div class="modal-head">
+      <h3>Traitement de la Réclamation</h3>
+      <button class="modal-close-btn" onclick="fermerModal('modal-traiter-reclamation')">&times;</button>
+    </div>
+    <form id="form-traiter-rec">
+      <input type="hidden" id="form-traiter-rec-id">
+      <div class="modal-body">
+        <div
+          style="background:rgba(255,255,255,0.03); padding:0.85rem; border-radius:6px; margin-bottom:1rem; font-size:0.82rem;">
+          <div><strong>Étudiant :</strong> <span id="traiter-rec-etudiant"></span></div>
+          <div><strong>Matière :</strong> <span id="traiter-rec-matiere"></span></div>
+          <div><strong>Note actuelle :</strong> <span id="traiter-rec-note-actuelle"></span></div>
+          <div style="margin-top:0.4rem; color:var(--text-muted);">
+            <strong>Motif :</strong> <span id="traiter-rec-motif"></span>
+          </div>
+        </div>
+
+        <div class="form-grid-2">
+          <div class="form-field">
+            <label class="form-label">Décision :</label>
+            <select id="form-traiter-rec-statut" class="form-control" required>
+              <option value="ACCEPTEE">Accepter (Rectifier la note)</option>
+              <option value="REFUSEE">Refuser (Maintenir la note)</option>
+            </select>
+          </div>
+
+          <div class="form-field">
+            <label class="form-label">Nouvelle Note (/20) :</label>
+            <input type="number" id="form-traiter-rec-rectification" class="form-control" min="0" max="20" step="0.25"
+              placeholder="Ex: 14.0">
+          </div>
+        </div>
+
+        <div class="form-field">
+          <label class="form-label">Commentaire pour l'étudiant :</label>
+          <textarea id="form-traiter-rec-reponse" class="form-control" rows="3"
+            placeholder="Justifiez votre décision..."></textarea>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn btn-secondary"
+          onclick="fermerModal('modal-traiter-reclamation')">Annuler</button>
+        <button type="submit" class="btn btn-primary">Enregistrer la Décision</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Modal Indicateurs Statistiques par Matière -->
+<div id="modal-stats-matiere" class="modal-overlay">
+  <div class="modal-card" style="max-width:580px;">
+    <div class="modal-head">
+      <h3 id="modal-stats-matiere-title">Indicateurs Statistiques du Cours</h3>
+      <button class="modal-close-btn" onclick="fermerModal('modal-stats-matiere')">&times;</button>
+    </div>
+    <div id="modal-stats-matiere-body" class="modal-body" style="padding:1.5rem;">
+      <!-- Dynamique -->
+    </div>
+    <div class="modal-foot">
+      <button type="button" class="btn btn-secondary" onclick="fermerModal('modal-stats-matiere')">Fermer</button>
+    </div>
+  </div>
+</div>
+
+<!-- Modal Relevé de Notes -->
+<div id="modal-bulletin" class="modal-overlay">
+  <div class="modal-card" style="max-width:880px;">
+    <div class="modal-head">
+      <h3>Relevé de Notes & Délibération Officielle</h3>
+      <button class="modal-close-btn" onclick="fermerModal('modal-bulletin')">&times;</button>
+    </div>
+    <div id="bulletin-modal-body" class="modal-body" style="background:#f8fafc; padding:2rem;">
+      <!-- Dynamique -->
+    </div>
+  </div>
+</div>

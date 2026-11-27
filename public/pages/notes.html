@@ -1,0 +1,120 @@
+<section id="tab-panel-notes" class="tab-content-panel panel" style="display:none;">
+  <div class="panel-header">
+    <div>
+      <h2>Saisie & Contrôle des Notes</h2>
+      <p>Sélectionnez une classe et une matière pour saisir les notes directement</p>
+    </div>
+
+    <div style="display:flex; align-items:center; gap:0.45rem; flex-wrap:wrap;">
+      <button id="btn-mode-classe-matiere" class="btn btn-primary btn-sm"
+        onclick="basculerModeNotes('classe-matiere')">
+        🏫 Par Classe
+      </button>
+      <button id="btn-mode-grille" class="btn btn-secondary btn-sm" onclick="basculerModeNotes('grille')">
+        👤 Par Étudiant
+      </button>
+      <button id="btn-mode-journal" class="btn btn-secondary btn-sm" onclick="basculerModeNotes('journal')">
+        📋 Journal
+      </button>
+      <button class="btn btn-secondary btn-sm" onclick="ouvrirSaisieNoteModal()">
+        + Saisie Rapide
+      </button>
+    </div>
+  </div>
+
+  <!-- VUE A : SAISIE DIRECTE SIMPLIFIÉE (CLASSE + MATIÈRE -> TABLEAU ÉTUDIANTS) -->
+  <div id="notes-view-classe-matiere">
+    <div class="filter-bar" style="justify-content:space-between;">
+      <div style="display:flex; align-items:center; gap:0.65rem; flex-wrap:wrap; flex:1;">
+        <select id="workflow-classe-select" class="filter-select" style="min-width:190px; font-weight:600;"
+          onchange="choisirClasseWorkflow(this.value)">
+          <option value="">1. Choisir une classe...</option>
+        </select>
+
+        <select id="workflow-matiere-select" class="filter-select" style="min-width:280px; flex:1; max-width:460px; font-weight:600;"
+          onchange="choisirMatiereWorkflow(this.value)">
+          <option value="">2. Choisir une matière...</option>
+        </select>
+      </div>
+
+      <div id="workflow-teacher-note" style="font-size:0.78rem; color:var(--text-muted);"></div>
+    </div>
+
+    <div id="workflow-students-roster-container"></div>
+  </div>
+
+  <!-- BARRE DE FILTRAGE (Pour vue Journal) -->
+  <div id="notes-filter-bar-container" class="filter-bar" style="display:none;">
+    <select id="notes-filter-classe" class="filter-select" onchange="appliquerFiltresNotes()">
+      <option value="">Toutes les classes</option>
+    </select>
+
+    <select id="notes-filter-semestre" class="filter-select" onchange="appliquerFiltresNotes()">
+      <option value="">Tous semestres</option>
+      <option value="1">Semestre 1</option>
+      <option value="2">Semestre 2</option>
+    </select>
+
+    <select id="notes-filter-matiere" class="filter-select" onchange="appliquerFiltresNotes()">
+      <option value="">Toutes les matières</option>
+    </select>
+
+    <select id="notes-filter-type" class="filter-select" onchange="appliquerFiltresNotes()">
+      <option value="">Toutes épreuves</option>
+      <option value="EXAMEN">Examen</option>
+      <option value="DS">DS</option>
+      <option value="TP">TP</option>
+    </select>
+
+    <input type="text" id="notes-filter-search" class="search-box" style="flex:1; min-width:160px;"
+      placeholder="🔍 Nom ou matricule..." oninput="appliquerFiltresNotes()">
+
+    <button class="btn btn-secondary btn-sm" onclick="reinitialiserFiltresNotes()">↺ Reset</button>
+  </div>
+
+  <!-- VUE B : GRILLE PAR ÉTUDIANT -->
+  <div id="notes-view-grille" style="display:none;">
+    <div class="filter-bar" style="justify-content:space-between;">
+      <div style="display:flex; align-items:center; gap:0.5rem; flex-wrap:wrap; flex:1;">
+        <input type="text" id="grille-quick-student-id" class="search-box" style="min-width:210px;"
+          placeholder="🔍 Matricule ou Nom..." oninput="rechercherEtudiantParId(this.value)">
+
+        <select id="notes-grille-classe-select" class="filter-select"
+          onchange="filtrerEtudiantsGrilleParClasse(this.value)">
+          <option value="">Toutes les classes</option>
+        </select>
+
+        <select id="notes-grille-student-select" class="filter-select" style="min-width:220px; font-weight:600;"
+          onchange="chargerGrilleNotesEtudiant(this.value)">
+        </select>
+      </div>
+
+      <div style="display:flex; gap:0.4rem;">
+        <button class="btn btn-secondary btn-sm" onclick="naviguerEtudiantGrille(-1)">◀ Précédent</button>
+        <button class="btn btn-secondary btn-sm" onclick="naviguerEtudiantGrille(1)">Suivant ▶</button>
+      </div>
+    </div>
+
+    <div id="student-grid-sheet-container"></div>
+  </div>
+
+  <!-- VUE C : JOURNAL COMPLET -->
+  <div id="notes-view-journal" style="display:none;">
+    <div class="table-responsive">
+      <table class="table-custom">
+        <thead>
+          <tr>
+            <th>Étudiant</th>
+            <th>Classe</th>
+            <th>Matière</th>
+            <th>Épreuve</th>
+            <th>Note (/20)</th>
+            <th>Date</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody id="notes-table-body"></tbody>
+      </table>
+    </div>
+  </div>
+</section>
