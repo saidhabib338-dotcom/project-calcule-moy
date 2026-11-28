@@ -22,7 +22,6 @@ const state = {
     classe: '',
     statut: '',
     typeNote: '',
-    onlyUnread: false,
     search: ''
   },
   notesFilters: {
@@ -750,8 +749,6 @@ function renderReclamationsTab() {
   const isEtudiant = user?.role === 'ETUDIANT';
   const isEnseignant = user?.role === 'ENSEIGNANT';
   const baseRecs = getBaseReclamationsForUser();
-  const seenSet = getSeenNotifsSet();
-  const unseenCount = baseRecs.filter(r => !seenSet.has(`${r.id}_${r.statut}`)).length;
   const rf = state.reclamationFilters;
 
   const recClasses = Array.from(new Set(baseRecs.map(r => r.etudiantClasse).filter(Boolean))).sort();
@@ -781,7 +778,7 @@ function renderReclamationsTab() {
       </div>
     </div>
 
-    <!-- BARRE DE FILTRAGE AVANCÉE DES RÉCLAMATIONS -->
+    <!-- BARRE DE FILTRAGE DES RÉCLAMATIONS -->
     <div class="filter-bar">
       <input type="text" id="rec-filter-search" class="search-box" style="flex:1; min-width:190px;"
         placeholder="🔍 Rechercher ${isEtudiant ? 'matière ou motif...' : 'étudiant, matière ou motif...'}"
@@ -808,19 +805,6 @@ function renderReclamationsTab() {
         <option value="TP" ${rf.typeNote === 'TP' ? 'selected' : ''}>TP</option>
       </select>
 
-      <button type="button" id="rec-btn-only-unread"
-        class="btn btn-sm ${rf.onlyUnread ? 'btn-primary' : 'btn-secondary'}"
-        onclick="toggleFiltreReclamationsNonVues()"
-        title="Afficher uniquement les réclamations que vous n'avez pas encore vues">
-        👁️ Non vues uniquement (${unseenCount})
-      </button>
-
-      ${unseenCount > 0 ? `
-        <button type="button" class="btn btn-secondary btn-sm" onclick="marquerToutesReclamationsVues()" title="Tout marquer comme vu">
-          ✓ Tout marquer vu
-        </button>
-      ` : ''}
-
       <button type="button" class="btn btn-secondary btn-sm" onclick="reinitialiserFiltresReclamations()" title="Réinitialiser">
         ↺ Reset
       </button>
@@ -840,7 +824,6 @@ function renderReclamationsTableOnly() {
   const user = state.currentUser;
   const isEtudiant = user?.role === 'ETUDIANT';
   const isEnseignant = user?.role === 'ENSEIGNANT';
-  const seenSet = getSeenNotifsSet();
   const rf = state.reclamationFilters;
 
   let filtered = getBaseReclamationsForUser();
@@ -853,9 +836,6 @@ function renderReclamationsTableOnly() {
   }
   if (rf.typeNote) {
     filtered = filtered.filter(r => r.typeNote === rf.typeNote);
-  }
-  if (rf.onlyUnread) {
-    filtered = filtered.filter(r => !seenSet.has(`${r.id}_${r.statut}`));
   }
   if (rf.search) {
     const q = rf.search.toLowerCase().trim();
@@ -870,11 +850,9 @@ function renderReclamationsTableOnly() {
 
   if (filtered.length === 0) {
     wrap.innerHTML = `<div style="text-align:center; padding:2.5rem; background:#f8fafc; border-radius:8px; border:1px dashed var(--border-card);">
-      <div style="font-size:1.5rem; margin-bottom:0.4rem;">${rf.onlyUnread ? '✅' : '🔍'}</div>
+      <div style="font-size:1.5rem; margin-bottom:0.4rem;">🔍</div>
       <p style="color:var(--text-muted); font-size:0.88rem; font-weight:600;">
-        ${rf.onlyUnread
-        ? 'Aucune réclamation non vue ! Vous êtes à jour.'
-        : (isEnseignant ? 'Aucune réclamation ne correspond aux filtres sélectionnés.' : 'Aucune réclamation trouvée.')}
+        ${isEnseignant ? 'Aucune réclamation ne correspond aux filtres sélectionnés.' : 'Aucune réclamation trouvée.'}
       </p>
     </div>`;
     return;
@@ -898,9 +876,6 @@ function renderReclamationsTableOnly() {
   `;
 
   filtered.forEach(r => {
-    const recKey = `${r.id}_${r.statut}`;
-    const isUnseen = !seenSet.has(recKey);
-
     let statutLabel = 'En attente';
     let statutClass = 'badge-gray';
     if (r.statut === 'ACCEPTEE') {
@@ -912,7 +887,7 @@ function renderReclamationsTableOnly() {
     }
 
     tableHtml += `
-      <tr style="${isUnseen ? 'background:#eff6ff;' : ''}">
+      <tr>
         ${!isEtudiant ? `<td><strong>${r.etudiantNom}</strong> <small style="color:var(--text-dim);">(${r.etudiantClasse || ''})</small></td>` : ''}
         <td>
           ${isEtudiant
@@ -922,26 +897,18 @@ function renderReclamationsTableOnly() {
         <td><span class="badge badge-gray">${r.typeNote}</span></td>
         <td><strong>${r.noteActuelle !== null ? r.noteActuelle.toFixed(2) : '-'} / 20</strong></td>
         <td style="max-width:240px; font-size:0.8rem; color:var(--text-muted);">${r.motif}</td>
-        <td>
-          <span class="badge ${statutClass}">${statutLabel}</span>
-          ${isUnseen ? '<span class="badge badge-code" style="margin-left:0.25rem; font-size:0.65rem;">Nouveau</span>' : ''}
-        </td>
+        <td><span class="badge ${statutClass}">${statutLabel}</span></td>
         <td style="max-width:240px; font-size:0.8rem;">
           ${r.reponse ? `<div style="color:var(--primary);">${r.reponse}</div><small style="color:var(--text-dim);">Par : ${r.traitePar || '-'}</small>` : '<span style="color:var(--text-dim);">En attente d\'examen</span>'}
         </td>
         <td>
-          <div style="display:flex; gap:0.35rem; align-items:center; flex-wrap:wrap;">
-            ${(!isEtudiant && r.statut === 'EN_ATTENTE') ? `
-              <button class="btn btn-primary btn-sm" onclick="ouvrirTraiterReclamationModal('${r.id}')">
-                Traiter
-              </button>
-            ` : ''}
-            ${isUnseen ? `
-              <button class="btn btn-secondary btn-sm" onclick="marquerReclamationVue('${recKey}')" title="Marquer comme vue">
-                👁️ Vue
-              </button>
-            ` : `<span style="font-size:0.74rem; color:var(--text-dim);">${r.dateTraitement ? '✓ Vue / Clôturée' : '✓ Vue'}</span>`}
-          </div>
+          ${(!isEtudiant && r.statut === 'EN_ATTENTE') ? `
+            <button class="btn btn-primary btn-sm" onclick="ouvrirTraiterReclamationModal('${r.id}')">
+              Traiter
+            </button>
+          ` : `
+            <span style="font-size:0.75rem; color:var(--text-dim);">${r.dateTraitement ? 'Clôturée' : 'En cours'}</span>
+          `}
         </td>
       </tr>
     `;
@@ -965,26 +932,8 @@ function appliquerFiltresReclamations() {
   renderReclamationsTableOnly();
 }
 
-function toggleFiltreReclamationsNonVues() {
-  state.reclamationFilters.onlyUnread = !state.reclamationFilters.onlyUnread;
-  renderReclamationsTab();
-}
-
-function marquerReclamationVue(recKey) {
-  const seenSet = getSeenNotifsSet();
-  seenSet.add(recKey);
-  saveSeenNotifsSet(seenSet);
-  renderNotifications();
-  renderReclamationsTab();
-}
-
-function marquerToutesReclamationsVues() {
-  marquerToutesNotifsLues();
-  renderReclamationsTab();
-}
-
 function reinitialiserFiltresReclamations() {
-  state.reclamationFilters = { classe: '', statut: '', typeNote: '', onlyUnread: false, search: '' };
+  state.reclamationFilters = { classe: '', statut: '', typeNote: '', search: '' };
   renderReclamationsTab();
 }
 
@@ -1462,20 +1411,39 @@ function renderWorkflowClasseMatiere() {
     classes = Array.from(classSet).sort();
   }
 
-  if (!state.workflowClasse || !classes.includes(state.workflowClasse)) {
-    state.workflowClasse = classes[0] || '';
-  }
-
   if (classes.length === 0) {
     classeSelect.innerHTML = `<option value="">Aucune classe assignée</option>`;
     matiereSelect.innerHTML = `<option value="">Aucune matière</option>`;
+    matiereSelect.disabled = true;
     rosterContainer.innerHTML = `<div style="text-align:center; padding:2rem; color:var(--text-muted);">Aucune classe assignée.</div>`;
     return;
   }
 
-  classeSelect.innerHTML = classes.map(cls => `
-    <option value="${cls}" ${state.workflowClasse === cls ? 'selected' : ''}>🏫 Promotion ${cls}</option>
-  `).join('');
+  if (state.workflowClasse && !classes.includes(state.workflowClasse)) {
+    state.workflowClasse = '';
+    state.workflowMatiereId = null;
+  }
+
+  classeSelect.innerHTML = `<option value="" ${!state.workflowClasse ? 'selected' : ''}>-- 1. Choisir une classe --</option>` +
+    classes.map(cls => `
+      <option value="${cls}" ${state.workflowClasse === cls ? 'selected' : ''}>Promotion ${cls}</option>
+    `).join('');
+
+  if (!state.workflowClasse) {
+    matiereSelect.innerHTML = `<option value="">-- 2. Choisissez d'abord une classe --</option>`;
+    matiereSelect.disabled = true;
+    if (teacherNote) teacherNote.innerHTML = '';
+    rosterContainer.innerHTML = `
+      <div style="text-align:center; padding:2.5rem; background:#f8fafc; border-radius:var(--radius-md); border:1px dashed var(--border-card); color:var(--text-muted);">
+        <div style="font-size:1.5rem; margin-bottom:0.4rem;">🔍</div>
+        <strong>Veuillez sélectionner une classe puis une matière ci-dessus</strong>
+        <div style="font-size:0.8rem; color:var(--text-dim); margin-top:0.25rem;">La liste des étudiants apparaîtra dès que vous aurez choisi la classe et la matière.</div>
+      </div>
+    `;
+    return;
+  }
+
+  matiereSelect.disabled = false;
 
   // Étape 2 : Matières de cette classe
   let classMatieres = state.matieres.filter(m => !m.classe || m.classe === state.workflowClasse);
@@ -1485,11 +1453,11 @@ function renderWorkflowClasseMatiere() {
     const teacherMatIds = new Set(teacherMatieres.map(m => m.id));
     classMatieres = classMatieres.filter(m => teacherMatIds.has(m.id));
     if (teacherNote) {
-      teacherNote.innerHTML = `👨‍🏫 <strong>${user.nom}</strong> • <span style="color:var(--primary);">${classMatieres.length} matière(s)</span>`;
+      teacherNote.innerHTML = `<strong>${user.nom}</strong> • <span style="color:var(--primary);">${classMatieres.length} matière(s)</span>`;
     }
   } else {
     if (teacherNote) {
-      teacherNote.innerHTML = `🏛️ Scolarité • <span style="color:var(--primary);">${classMatieres.length} matière(s)</span>`;
+      teacherNote.innerHTML = `Scolarité • <span style="color:var(--primary);">${classMatieres.length} matière(s)</span>`;
     }
   }
 
@@ -1506,15 +1474,26 @@ function renderWorkflowClasseMatiere() {
   }
 
   const exists = classMatieres.some(m => m.id === state.workflowMatiereId);
-  if (!exists || !state.workflowMatiereId) {
-    state.workflowMatiereId = classMatieres[0].id;
+  if (!exists) {
+    state.workflowMatiereId = null;
   }
 
-  matiereSelect.innerHTML = classMatieres.map(m => `
-    <option value="${m.id}" ${m.id === state.workflowMatiereId ? 'selected' : ''}>
-      ${m.code} — ${m.intitule} (Coef ${m.coefficient} • ${m.credits} ECTS${m.hasTP ? ' • TP' : ''})
-    </option>
-  `).join('');
+  matiereSelect.innerHTML = `<option value="" ${!state.workflowMatiereId ? 'selected' : ''}>-- 2. Choisir une matière (${classMatieres.length}) --</option>` +
+    classMatieres.map(m => `
+      <option value="${m.id}" ${m.id === state.workflowMatiereId ? 'selected' : ''}>
+        ${m.code} — ${m.intitule} (Coef ${m.coefficient} • ${m.credits} ECTS${m.hasTP ? ' • TP' : ''})
+      </option>
+    `).join('');
+
+  if (!state.workflowMatiereId) {
+    rosterContainer.innerHTML = `
+      <div style="text-align:center; padding:2.25rem; background:#f8fafc; border-radius:var(--radius-md); border:1px dashed var(--border-card); color:var(--text-muted);">
+        <strong>Classe ${state.workflowClasse} sélectionnée</strong>
+        <div style="font-size:0.8rem; color:var(--text-dim); margin-top:0.25rem;">Veuillez maintenant choisir une matière dans la liste ci-dessus pour saisir les notes.</div>
+      </div>
+    `;
+    return;
+  }
 
   // Étape 3 : Liste des Étudiants et Saisie des Notes
   const currentMatiere = state.matieres.find(m => m.id === state.workflowMatiereId);
@@ -1922,6 +1901,28 @@ function rechercherEtudiantParId(query) {
 
 function renderGrilleSelectorAndActiveStudent() {
   const select = document.getElementById('notes-grille-student-select');
+  const quickSearch = (document.getElementById('grille-quick-student-id')?.value || '').trim();
+  const hasFilter = Boolean(state.notesFilters.classe || state.notesFilters.search || quickSearch || state.selectedGrilleStudentId);
+
+  if (!hasFilter) {
+    if (select) {
+      select.innerHTML = `<option value="">-- Choisir d'abord une classe ou rechercher --</option>`;
+    }
+    const container = document.getElementById('student-grid-sheet-container');
+    if (container) {
+      container.innerHTML = `
+        <div style="text-align:center; padding:2.5rem 1.5rem; background:#f8fafc; border-radius:var(--radius-md); border:1px dashed var(--border-card);">
+          <div style="font-size:1.5rem; margin-bottom:0.4rem;">🔍</div>
+          <strong style="color:var(--text-main);">Veuillez sélectionner une classe ou rechercher un étudiant</strong>
+          <div style="color:var(--text-dim); font-size:0.8rem; margin-top:0.25rem;">
+            Choisissez une promotion ou tapez un nom / matricule pour afficher la feuille de notes LMD.
+          </div>
+        </div>
+      `;
+    }
+    return;
+  }
+
   const eligible = getEtudiantsFiltresPourGrille();
 
   if (eligible.length === 0) {
@@ -2763,6 +2764,7 @@ function appliquerFiltresNotes() {
 
 function filtrerEtudiantsGrilleParClasse(classe) {
   state.notesFilters.classe = classe || '';
+  state.selectedGrilleStudentId = null;
   const journalClasseSelect = document.getElementById('notes-filter-classe');
   if (journalClasseSelect) journalClasseSelect.value = state.notesFilters.classe;
   const grilleClasseSelect = document.getElementById('notes-grille-classe-select');
@@ -2774,8 +2776,10 @@ function filtrerEtudiantsGrilleParClasse(classe) {
 
 function reinitialiserFiltresNotes() {
   state.notesFilters = { classe: '', matiere: '', type: '', semestre: '', search: '' };
+  state.selectedGrilleStudentId = null;
   const classeSelect = document.getElementById('notes-filter-classe');
   const grilleClasseSelect = document.getElementById('notes-grille-classe-select');
+  const quickStudentInput = document.getElementById('grille-quick-student-id');
   const matiereSelect = document.getElementById('notes-filter-matiere');
   const typeSelect = document.getElementById('notes-filter-type');
   const semestreSelect = document.getElementById('notes-filter-semestre');
@@ -2783,6 +2787,7 @@ function reinitialiserFiltresNotes() {
 
   if (classeSelect) classeSelect.value = '';
   if (grilleClasseSelect) grilleClasseSelect.value = '';
+  if (quickStudentInput) quickStudentInput.value = '';
   if (matiereSelect) matiereSelect.value = '';
   if (typeSelect) typeSelect.value = '';
   if (semestreSelect) semestreSelect.value = '';
