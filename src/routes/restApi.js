@@ -13,6 +13,31 @@ function validateEmail(email) {
   return re.test(String(email).toLowerCase());
 }
 
+const DEFAULT_ACCESS_CONFIG = {
+  id: 'access_config',
+  etudiantVoirS1: true,
+  etudiantVoirS2: true,
+  etudiantVoirAnnuel: true,
+  profSaisieS1: true,
+  profSaisieS2: true
+};
+
+function getAccessConfig() {
+  const saved = db.collection('parametres').findOne({ id: 'access_config' });
+  return saved ? { ...DEFAULT_ACCESS_CONFIG, ...saved } : { ...DEFAULT_ACCESS_CONFIG };
+}
+
+function isMatiereSemestre1(matiere) {
+  const raw = String(matiere?.semestre || '1');
+  const num = parseInt(raw.replace(/\D/g, ''), 10) || 1;
+  return num % 2 === 1;
+}
+
+function isTeacherSemesterAllowed(matiere, config) {
+  const isS1 = isMatiereSemestre1(matiere);
+  return isS1 ? config.profSaisieS1 !== false : config.profSaisieS2 !== false;
+}
+
 async function handleRestRoutes(req, res, pathname, query, body) {
   // CORS Headers
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -550,6 +575,14 @@ async function handleRestRoutes(req, res, pathname, query, body) {
           error: `Accès refusé : L'étudiant ${etudiant.nom} n'appartient pas à la classe ${matiere.classe}.`
         });
       }
+      const accessConfig = getAccessConfig();
+      if (!isTeacherSemesterAllowed(matiere, accessConfig)) {
+        const semNum = isMatiereSemestre1(matiere) ? 1 : 2;
+        return sendJson(403, {
+          success: false,
+          error: `Saisie verrouillée (403) : l'administration n'autorise pas la saisie pour le Semestre ${semNum}.`
+        });
+      }
     }
 
     // Si la matière n'a pas de TP et qu'on essaie d'ajouter un TP
@@ -621,6 +654,19 @@ async function handleRestRoutes(req, res, pathname, query, body) {
 
       const teacherMatIds = new Set(teacherMatieres.map(m => m.id));
       notes = notes.filter(n => teacherMatIds.has(n.matiereId));
+
+      const accessConfig = getAccessConfig();
+      const beforeCount = notes.length;
+      notes = notes.filter(n => {
+        const mat = db.collection('matieres').findById(n.matiereId);
+        return mat && isTeacherSemesterAllowed(mat, accessConfig);
+      });
+      if (beforeCount > 0 && notes.length === 0) {
+        return sendJson(403, {
+          success: false,
+          error: 'Saisie verrouillée (403) : le semestre concerné n\'est pas autorisé par l\'administration.'
+        });
+      }
     }
 
     const saved = [];
@@ -703,6 +749,14 @@ async function handleRestRoutes(req, res, pathname, query, body) {
           error: `Accès non autorisé : Vous ne pouvez évaluer que les matières qui vous sont assignées (${currentUser.matieresAssociees ? currentUser.matieresAssociees.join(', ') : 'Aucune'}).`
         });
       }
+      const accessConfig = getAccessConfig();
+      if (!isTeacherSemesterAllowed(matiere, accessConfig)) {
+        const semNum = isMatiereSemestre1(matiere) ? 1 : 2;
+        return sendJson(403, {
+          success: false,
+          error: `Saisie verrouillée (403) : l'administration n'autorise pas la saisie des notes pour le Semestre ${semNum}.`
+        });
+      }
     }
 
     const saved = [];
@@ -769,6 +823,18 @@ async function handleRestRoutes(req, res, pathname, query, body) {
       return sendJson(404, { success: false, error: 'Note non trouvée (404 Not Found)' });
     }
 
+    if (currentUser && currentUser.role === 'ENSEIGNANT') {
+      const matiere = db.collection('matieres').findById(existing.matiereId);
+      const accessConfig = getAccessConfig();
+      if (matiere && !isTeacherSemesterAllowed(matiere, accessConfig)) {
+        const semNum = isMatiereSemestre1(matiere) ? 1 : 2;
+        return sendJson(403, {
+          success: false,
+          error: `Modification verrouillée (403) : la saisie pour le Semestre ${semNum} est fermée par l'administration.`
+        });
+      }
+    }
+
     const { valeur } = body || {};
     if (valeur === undefined || valeur === null) {
       return sendJson(400, { success: false, error: 'Nouvelle valeur de note requise' });
@@ -802,7 +868,31 @@ async function handleRestRoutes(req, res, pathname, query, body) {
     if (!deliberation) {
       return sendJson(404, { success: false, error: 'Étudiant introuvable' });
     }
-    return sendJson(200, { success: true, data: deliberation });
+
+    const accessConfig = getAccessConfig();
+    if (currentUser && currentUser.role === 'ETUDIANT') {
+      const filtered = { ...deliberation };
+      if (!accessConfig.etudiantVoirS1) {
+        filtered.semestre1 = null;
+      }
+      if (!accessConfig.etudiantVoirS2) {
+        filtered.semestre2 = null;
+      }
+      filtered.detailsMatieres = (deliberation.detailsMatieres || []).filter(m => {
+        const isS1 = isMatiereSemestre1(m);
+        return isS1 ? accessConfig.etudiantVoirS1 : accessConfig.etudiantVoirS2;
+      });
+      if (!accessConfig.etudiantVoirAnnuel) {
+        filtered.moyenneGenerale = null;
+        filtered.creditsValides = 0;
+        filtered.mention = 'Non publiée';
+        filtered.statut = 'Non publié';
+        filtered.observation = 'Le bilan annuel n\'est pas encore publié par l\'administration.';
+      }
+      return sendJson(200, { success: true, data: filtered, accessConfig });
+    }
+
+    return sendJson(200, { success: true, data: deliberation, accessConfig });
   }
 
   if (pathname === '/api/v1/deliberations' && req.method === 'GET') {
@@ -852,6 +942,13 @@ async function handleRestRoutes(req, res, pathname, query, body) {
     if (classe) {
       enriched = enriched.filter(r => r.etudiantClasse && r.etudiantClasse.toLowerCase() === classe.toLowerCase());
     }
+
+    // Trier par date la plus récente en premier (demandes en attente & derniers traitements en haut)
+    enriched.sort((a, b) => {
+      const da = new Date(a.dateTraitement || a.updatedAt || a.dateCreation || 0).getTime();
+      const dbTime = new Date(b.dateTraitement || b.updatedAt || b.dateCreation || 0).getTime();
+      return dbTime - da;
+    });
 
     return sendJson(200, { success: true, count: enriched.length, data: enriched });
   }
@@ -919,13 +1016,14 @@ async function handleRestRoutes(req, res, pathname, query, body) {
       });
 
       if (targetNote) {
-        noteRectifiee = db.collection('notes').findByIdAndUpdate(targetNote.id, { valeur: val });
+        noteRectifiee = db.collection('notes').findByIdAndUpdate(targetNote.id, { valeur: val, statut: 'PRESENT' });
       } else {
         noteRectifiee = db.collection('notes').insertOne({
           etudiantId: rec.etudiantId,
           matiereId: rec.matiereId,
           type: rec.typeNote,
           valeur: val,
+          statut: 'PRESENT',
           dateCreation: new Date().toISOString().split('T')[0]
         });
       }
@@ -935,7 +1033,7 @@ async function handleRestRoutes(req, res, pathname, query, body) {
       statut,
       reponse: reponse || (statut === 'ACCEPTEE' ? 'Note rectifiée après vérification de la copie.' : 'Réclamation rejetée après réexamen.'),
       traitePar: traitePar || 'Enseignant / Scolarité',
-      nouvelleNoteValeur: statut === 'ACCEPTEE' ? nouvelleNoteValeur : null,
+      nouvelleNoteValeur: (statut === 'ACCEPTEE' && nouvelleNoteValeur !== undefined && nouvelleNoteValeur !== null && nouvelleNoteValeur !== '') ? Number(nouvelleNoteValeur) : null,
       dateTraitement: new Date().toISOString()
     });
 
@@ -1009,6 +1107,42 @@ async function handleRestRoutes(req, res, pathname, query, body) {
     return sendJson(200, {
       success: true,
       data: db.getMongoStatus()
+    });
+  }
+
+  if (pathname === '/api/v1/system/access-config' && req.method === 'GET') {
+    return sendJson(200, {
+      success: true,
+      data: getAccessConfig()
+    });
+  }
+
+  if (pathname === '/api/v1/system/access-config' && req.method === 'PUT') {
+    if (!currentUser || currentUser.role !== 'ADMIN') {
+      return sendJson(403, {
+        success: false,
+        error: 'Accès refusé : seul l\'administrateur peut modifier les autorisations semestrielles.'
+      });
+    }
+
+    const existing = db.collection('parametres').findOne({ id: 'access_config' });
+    const nextConfig = {
+      id: 'access_config',
+      etudiantVoirS1: body?.etudiantVoirS1 !== undefined ? Boolean(body.etudiantVoirS1) : true,
+      etudiantVoirS2: body?.etudiantVoirS2 !== undefined ? Boolean(body.etudiantVoirS2) : true,
+      etudiantVoirAnnuel: body?.etudiantVoirAnnuel !== undefined ? Boolean(body.etudiantVoirAnnuel) : true,
+      profSaisieS1: body?.profSaisieS1 !== undefined ? Boolean(body.profSaisieS1) : true,
+      profSaisieS2: body?.profSaisieS2 !== undefined ? Boolean(body.profSaisieS2) : true
+    };
+
+    const saved = existing
+      ? db.collection('parametres').findByIdAndUpdate(existing.id, nextConfig)
+      : db.collection('parametres').insertOne(nextConfig);
+
+    return sendJson(200, {
+      success: true,
+      message: 'Autorisations d\'accès aux semestres mises à jour.',
+      data: saved
     });
   }
 

@@ -7,6 +7,7 @@ const Matiere = require('../models/Matiere');
 const Note = require('../models/Note');
 const Reclamation = require('../models/Reclamation');
 const PlanEtude = require('../models/PlanEtude');
+const Parametre = require('../models/Parametre');
 
 const models = {
   utilisateurs: Utilisateur,
@@ -14,7 +15,8 @@ const models = {
   matieres: Matiere,
   notes: Note,
   reclamations: Reclamation,
-  plans_etudes: PlanEtude
+  plans_etudes: PlanEtude,
+  parametres: Parametre
 };
 
 // Crypto helpers for PBKDF2 password hashing & unique IDs
@@ -35,7 +37,8 @@ class Database {
       matieres: [],
       notes: [],
       reclamations: [],
-      plans_etudes: []
+      plans_etudes: [],
+      parametres: []
     };
     this.mongoConnected = false;
     this.readyPromise = this.connectAndInitMongo();
@@ -54,7 +57,7 @@ class Database {
   }
 
   async reloadFromMongo() {
-    const cols = ['utilisateurs', 'etudiants', 'matieres', 'notes', 'reclamations', 'plans_etudes'];
+    const cols = ['utilisateurs', 'etudiants', 'matieres', 'notes', 'reclamations', 'plans_etudes', 'parametres'];
     for (const col of cols) {
       this.data[col] = await models[col].find({}).lean();
     }

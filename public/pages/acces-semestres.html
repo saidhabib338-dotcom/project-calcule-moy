@@ -1,0 +1,51 @@
+<section id="tab-panel-acces-semestres" class="tab-content-panel" style="display:none;">
+  <div id="admin-access-control-panel" class="panel">
+    <div class="panel-header" style="margin-bottom:1.1rem;">
+      <div>
+        <h2>Contrôle d'accès aux semestres</h2>
+        <p>Choisissez quels semestres les étudiants peuvent consulter et pour quels semestres les enseignants peuvent saisir les notes</p>
+      </div>
+      <button type="button" class="btn btn-primary btn-sm" onclick="sauvegarderAccessConfig()">
+        Enregistrer les autorisations
+      </button>
+    </div>
+
+    <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(280px, 1fr)); gap:1rem;">
+      <div style="background:var(--bg-subtle); border:1px solid var(--border-card); border-radius:var(--radius-md); padding:1.15rem;">
+        <div style="font-size:0.86rem; font-weight:700; color:var(--text-main); margin-bottom:0.75rem;">
+          Visibilité du Bulletin (Étudiants)
+        </div>
+        <div style="display:flex; flex-direction:column; gap:0.65rem; font-size:0.84rem;">
+          <label style="display:flex; align-items:center; gap:0.55rem; cursor:pointer;">
+            <input type="checkbox" id="cfg-etud-s1" style="accent-color:var(--primary); width:16px; height:16px;">
+            <span>Afficher le <strong>Semestre 1 (S1)</strong></span>
+          </label>
+          <label style="display:flex; align-items:center; gap:0.55rem; cursor:pointer;">
+            <input type="checkbox" id="cfg-etud-s2" style="accent-color:var(--primary); width:16px; height:16px;">
+            <span>Afficher le <strong>Semestre 2 (S2)</strong></span>
+          </label>
+          <label style="display:flex; align-items:center; gap:0.55rem; cursor:pointer;">
+            <input type="checkbox" id="cfg-etud-annuel" style="accent-color:var(--primary); width:16px; height:16px;">
+            <span>Afficher le <strong>Bilan Annuel & Décision du Jury</strong></span>
+          </label>
+        </div>
+      </div>
+
+      <div style="background:var(--bg-subtle); border:1px solid var(--border-card); border-radius:var(--radius-md); padding:1.15rem;">
+        <div style="font-size:0.86rem; font-weight:700; color:var(--text-main); margin-bottom:0.75rem;">
+          Autorisation de Saisie des Notes (Enseignants)
+        </div>
+        <div style="display:flex; flex-direction:column; gap:0.65rem; font-size:0.84rem;">
+          <label style="display:flex; align-items:center; gap:0.55rem; cursor:pointer;">
+            <input type="checkbox" id="cfg-prof-s1" style="accent-color:var(--primary); width:16px; height:16px;">
+            <span>Autoriser la saisie pour le <strong>Semestre 1 (S1)</strong></span>
+          </label>
+          <label style="display:flex; align-items:center; gap:0.55rem; cursor:pointer;">
+            <input type="checkbox" id="cfg-prof-s2" style="accent-color:var(--primary); width:16px; height:16px;">
+            <span>Autoriser la saisie pour le <strong>Semestre 2 (S2)</strong></span>
+          </label>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>

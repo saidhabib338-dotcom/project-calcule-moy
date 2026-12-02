@@ -48,7 +48,14 @@ const state = {
   selectedGrilleStudentId: null,
   grilleSemestreVue: 'ANNUEL', // ANNUEL, S1, S2
   plansEtudes: [],
-  filteredPlans: []
+  filteredPlans: [],
+  accessConfig: {
+    etudiantVoirS1: true,
+    etudiantVoirS2: true,
+    etudiantVoirAnnuel: true,
+    profSaisieS1: true,
+    profSaisieS2: true
+  }
 };
 
 // ============================================================
@@ -88,6 +95,18 @@ function matchSemestreHelper(matSemestre, filterSem) {
   return s === f;
 }
 
+function isMatiereS1Front(matiere) {
+  const raw = String(matiere?.semestre || '1');
+  const num = parseInt(raw.replace(/\D/g, ''), 10) || 1;
+  return num % 2 === 1;
+}
+
+function isTeacherSemesterAllowedFront(matiere) {
+  const cfg = state.accessConfig || {};
+  const isS1 = isMatiereS1Front(matiere);
+  return isS1 ? cfg.profSaisieS1 !== false : cfg.profSaisieS2 !== false;
+}
+
 // ============================================================
 // 0. CHARGEMENT DES PAGES MODULAIRES (/pages/*.html)
 // ============================================================
@@ -102,6 +121,7 @@ async function loadPartialPages() {
     '/pages/reclamations.html',
     '/pages/etudiants.html',
     '/pages/matieres.html',
+    '/pages/acces-semestres.html',
     '/pages/notes.html',
     '/pages/deliberations.html',
     '/pages/plans-etudes.html'
@@ -109,8 +129,8 @@ async function loadPartialPages() {
 
   try {
     const [pagesHtml, modalsHtml] = await Promise.all([
-      Promise.all(pageFiles.map(url => fetch(url).then(r => r.text()))),
-      fetch('/pages/modals.html').then(r => r.text())
+      Promise.all(pageFiles.map(url => fetch(`${url}?v=9`).then(r => r.text()))),
+      fetch('/pages/modals.html?v=9').then(r => r.text())
     ]);
     pagesContainer.innerHTML = pagesHtml.join('\n');
     modalsContainer.innerHTML = modalsHtml;
@@ -135,7 +155,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   });
 
-  const savedToken = localStorage.getItem('auth_token');
+  const savedToken = sessionStorage.getItem('auth_token') || localStorage.getItem('auth_token');
   if (savedToken) {
     try {
       const res = await fetch(`${API_BASE}/auth/me`, {
@@ -143,6 +163,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       });
       const data = await res.json();
       if (data.success && data.user) {
+        sessionStorage.setItem('auth_token', savedToken);
         state.currentUser = data.user;
         state.currentUser.token = savedToken;
         basculerVersEspaceConnecte();
@@ -207,6 +228,7 @@ function basculerVersEspaceConnecte() {
 
   adapterInterfaceSelonProfil(user.role);
   refreshDonnees();
+  startLiveSync();
 }
 
 function adapterInterfaceSelonProfil(role) {
@@ -262,6 +284,7 @@ async function traiterConnexion(e) {
     if (res.status === 200 && data.success) {
       state.currentUser = data.user;
       state.currentUser.token = data.token;
+      sessionStorage.setItem('auth_token', data.token);
       localStorage.setItem('auth_token', data.token);
 
       showToast(`Bienvenue, ${data.user.nom}`, 'success');
@@ -287,9 +310,15 @@ function fillLoginForm(email, password) {
 }
 
 function deconnecterUtilisateur() {
-  localStorage.removeItem('auth_token');
+  stopLiveSync();
+  const curTok = state.currentUser?.token;
+  sessionStorage.removeItem('auth_token');
+  if (!curTok || localStorage.getItem('auth_token') === curTok) {
+    localStorage.removeItem('auth_token');
+  }
   state.currentUser = null;
   sessionNotifToasted = false;
+  hasLoadedInitialRecs = false;
   afficherConnexion();
   document.getElementById('login-password').value = '';
   showToast('Vous avez été déconnecté.', 'info');
@@ -307,6 +336,7 @@ async function apiFetch(endpoint, options = {}) {
 
   const res = await fetch(`${API_BASE}${endpoint}`, {
     ...options,
+    cache: 'no-store',
     headers
   });
 
@@ -325,9 +355,152 @@ async function refreshDonnees() {
     fetchNotes(),
     fetchReclamations(),
     fetchStats(),
-    fetchPlansEtudes()
+    fetchPlansEtudes(),
+    fetchAccessConfig()
   ]);
   renderView();
+}
+
+const syncChannel = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('scolarite_sync') : null;
+let liveSyncTimer = null;
+let hasLoadedInitialRecs = false;
+
+if (syncChannel) {
+  syncChannel.onmessage = () => syncTempsReel();
+}
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && state.currentUser) syncTempsReel();
+});
+window.addEventListener('focus', () => {
+  if (state.currentUser) syncTempsReel();
+});
+
+function startLiveSync() {
+  stopLiveSync();
+  liveSyncTimer = setInterval(syncTempsReel, 4000);
+}
+
+function stopLiveSync() {
+  if (liveSyncTimer) {
+    clearInterval(liveSyncTimer);
+    liveSyncTimer = null;
+  }
+}
+
+function broadcastSync() {
+  if (syncChannel) {
+    try { syncChannel.postMessage({ type: 'refresh', at: Date.now() }); } catch {}
+  }
+}
+
+async function syncTempsReel() {
+  if (!state.currentUser) return;
+  try {
+    const [recRes, cfgRes] = await Promise.all([
+      apiFetch('/reclamations'),
+      apiFetch('/system/access-config')
+    ]);
+
+    let recChanged = false;
+    let cfgChanged = false;
+    const newlyTreatedForStudent = [];
+    const newlySubmittedForStaff = [];
+    const newlyTreatedForAdmin = [];
+
+    if (recRes && recRes.success && Array.isArray(recRes.data)) {
+      const prevMap = new Map((state.reclamations || []).map(r => [r.id, r]));
+      const sig = list => [...list]
+        .sort((a, b) => String(a.id).localeCompare(String(b.id)))
+        .map(r => `${r.id}:${r.statut}:${r.dateTraitement || ''}:${r.nouvelleNoteValeur ?? ''}`)
+        .join('|');
+
+      if (sig(state.reclamations || []) !== sig(recRes.data)) {
+        recChanged = true;
+        const user = state.currentUser;
+        if (hasLoadedInitialRecs) {
+          const teacherName = (user?.nom || '').toLowerCase();
+          const assignedCodes = user?.matieresAssociees || [];
+          for (const nextRec of recRes.data) {
+            const prevRec = prevMap.get(nextRec.id);
+            if (user?.role === 'ETUDIANT' && nextRec.etudiantId === user.etudiantId) {
+              if ((nextRec.statut === 'ACCEPTEE' || nextRec.statut === 'REFUSEE') &&
+                  (!prevRec || prevRec.statut === 'EN_ATTENTE' || prevRec.statut !== nextRec.statut)) {
+                newlyTreatedForStudent.push(nextRec);
+              }
+            } else if (user?.role === 'ADMIN') {
+              if (!prevRec && nextRec.statut === 'EN_ATTENTE') {
+                newlySubmittedForStaff.push(nextRec);
+              } else if (prevRec && prevRec.statut === 'EN_ATTENTE' &&
+                         (nextRec.statut === 'ACCEPTEE' || nextRec.statut === 'REFUSEE') &&
+                         nextRec.traitePar && nextRec.traitePar !== user.nom) {
+                newlyTreatedForAdmin.push(nextRec);
+              }
+            } else if (user?.role === 'ENSEIGNANT') {
+              const isMine = (nextRec.matiereEnseignant && nextRec.matiereEnseignant.toLowerCase() === teacherName) ||
+                             assignedCodes.includes(nextRec.matiereCode);
+              if (isMine && !prevRec && nextRec.statut === 'EN_ATTENTE') {
+                newlySubmittedForStaff.push(nextRec);
+              }
+            }
+          }
+        }
+        state.reclamations = recRes.data;
+        hasLoadedInitialRecs = true;
+      }
+    }
+
+    if (cfgRes && cfgRes.success && cfgRes.data) {
+      const c1 = state.accessConfig || {};
+      const c2 = cfgRes.data;
+      if (c1.etudiantVoirS1 !== c2.etudiantVoirS1 || c1.etudiantVoirS2 !== c2.etudiantVoirS2 ||
+          c1.etudiantVoirAnnuel !== c2.etudiantVoirAnnuel || c1.profSaisieS1 !== c2.profSaisieS1 ||
+          c1.profSaisieS2 !== c2.profSaisieS2) {
+        state.accessConfig = c2;
+        cfgChanged = true;
+      }
+    }
+
+    if (recChanged || cfgChanged) {
+      await Promise.all([fetchNotes(), fetchStats()]);
+      renderKpis();
+      renderNotifications();
+      if (state.currentTab === 'reclamations') renderReclamationsTableOnly();
+      else if (state.currentTab === 'bulletin-etudiant') renderBulletinEtudiantTab();
+      else if (state.currentTab === 'acces-semestres') renderAccesSemestresTab();
+      else if (state.currentTab === 'dashboard') renderDashboardTab();
+      else if (state.currentTab === 'notes') renderWorkflowClasseMatiere();
+
+      newlyTreatedForStudent.forEach(r => {
+        const msg = r.statut === 'ACCEPTEE'
+          ? `✅ Réclamation acceptée (${r.matiereIntitule || r.matiereCode})${r.nouvelleNoteValeur !== null && r.nouvelleNoteValeur !== undefined ? ` — Nouvelle note : ${Number(r.nouvelleNoteValeur).toFixed(2)}/20` : ''}`
+          : `❌ Réclamation refusée (${r.matiereIntitule || r.matiereCode}) — ${r.reponse || 'Note maintenue'}`;
+        showToast(msg, r.statut === 'ACCEPTEE' ? 'success' : 'error');
+      });
+      if (newlySubmittedForStaff.length > 0) {
+        newlySubmittedForStaff.forEach(r => {
+          showToast(`📩 Nouvelle réclamation de ${r.etudiantNom || 'Étudiant'} (${r.matiereIntitule || r.matiereCode})`, 'info');
+        });
+      }
+      if (newlyTreatedForAdmin.length > 0) {
+        newlyTreatedForAdmin.forEach(r => {
+          showToast(`📝 Réclamation ${r.statut === 'ACCEPTEE' ? 'acceptée' : 'refusée'} par ${r.traitePar} (${r.etudiantNom || r.etudiantId})`, 'info');
+        });
+      }
+    }
+  } catch (e) {
+    // Ignore transient network errors during background sync
+  }
+}
+
+async function fetchAccessConfig() {
+  try {
+    const res = await apiFetch('/system/access-config');
+    if (res.success && res.data) {
+      state.accessConfig = res.data;
+    }
+  } catch (e) {
+    console.warn('Impossible de charger access-config');
+  }
 }
 
 async function fetchEtudiants() {
@@ -352,7 +525,10 @@ async function fetchNotes() {
 
 async function fetchReclamations() {
   const res = await apiFetch('/reclamations');
-  if (res.success) state.reclamations = res.data;
+  if (res.success) {
+    state.reclamations = res.data;
+    hasLoadedInitialRecs = true;
+  }
 }
 
 async function fetchStats() {
@@ -374,6 +550,8 @@ function renderKpis() {
     return;
   }
 
+  if (kpiSection) kpiSection.style.display = '';
+
   if (!state.stats) return;
 
   const totalEl = document.getElementById('stat-total-etudiants');
@@ -393,6 +571,18 @@ function renderKpis() {
 
   const badgeRec = document.getElementById('tab-badge-recs');
   if (badgeRec) badgeRec.textContent = pendingRecs;
+}
+
+function cliquerCarteKpi(carte) {
+  const isEnseignant = state.currentUser?.role === 'ENSEIGNANT';
+  const routes = {
+    etudiants: isEnseignant ? 'notes' : 'etudiants',
+    reussite: 'deliberations',
+    moyenne: 'deliberations',
+    reclamations: 'reclamations'
+  };
+  const targetTab = routes[carte];
+  if (targetTab) switchTab(targetTab);
 }
 
 function getTeacherReclamations(user) {
@@ -437,9 +627,9 @@ function renderNotifications() {
   let items = [];
 
   if (user.role === 'ETUDIANT') {
-    const myProcessed = (state.reclamations || []).filter(
-      r => r.etudiantId === user.etudiantId && (r.statut === 'ACCEPTEE' || r.statut === 'REFUSEE')
-    );
+    const myProcessed = (state.reclamations || [])
+      .filter(r => r.etudiantId === user.etudiantId && (r.statut === 'ACCEPTEE' || r.statut === 'REFUSEE'))
+      .sort((a, b) => new Date(b.dateTraitement || b.updatedAt || b.dateCreation || 0) - new Date(a.dateTraitement || a.updatedAt || a.dateCreation || 0));
 
     items = myProcessed.map(r => {
       const key = `${r.id}_${r.statut}`;
@@ -450,11 +640,15 @@ function renderNotifications() {
         unread: !seenSet.has(key),
         title: isAccepted ? `✅ Réclamation Acceptée` : `❌ Réclamation Refusée`,
         desc: `${r.matiereIntitule || r.matiereCode} (${r.typeNote}) — ${isAccepted
-          ? (r.noteRectifiee !== undefined && r.noteRectifiee !== null ? `Nouvelle note : ${Number(r.noteRectifiee).toFixed(2)}/20` : 'Note rectifiée')
+          ? ((r.nouvelleNoteValeur ?? r.noteRectifiee) !== undefined && (r.nouvelleNoteValeur ?? r.noteRectifiee) !== null
+            ? `Nouvelle note : ${Number(r.nouvelleNoteValeur ?? r.noteRectifiee).toFixed(2)}/20`
+            : 'Note rectifiée')
           : (r.reponse || 'Note maintenue')
           }`
       };
     });
+
+    items.sort((a, b) => Number(b.unread) - Number(a.unread));
 
     const unreadCount = items.filter(i => i.unread).length;
     if (etudBadge) {
@@ -467,9 +661,10 @@ function renderNotifications() {
       showToast(`🔔 Vous avez ${unreadCount} réponse(s) à vos réclamations !`, 'info');
     }
   } else if (user.role === 'ENSEIGNANT' || user.role === 'ADMIN') {
-    const relevantRecs = user.role === 'ENSEIGNANT'
+    const relevantRecs = (user.role === 'ENSEIGNANT'
       ? getTeacherReclamations(user).filter(r => r.statut === 'EN_ATTENTE')
-      : (state.reclamations || []).filter(r => r.statut === 'EN_ATTENTE');
+      : (state.reclamations || []).filter(r => r.statut === 'EN_ATTENTE'))
+      .sort((a, b) => new Date(b.dateCreation || b.createdAt || 0) - new Date(a.dateCreation || a.createdAt || 0));
 
     items = relevantRecs.map(r => {
       const key = `${r.id}_EN_ATTENTE`;
@@ -482,9 +677,30 @@ function renderNotifications() {
       };
     });
 
-    if (!sessionNotifToasted && relevantRecs.length > 0) {
+    if (user.role === 'ADMIN') {
+      const recentTeacherDecisions = (state.reclamations || [])
+        .filter(r => (r.statut === 'ACCEPTEE' || r.statut === 'REFUSEE') && r.traitePar && r.traitePar !== user.nom && r.traitePar !== 'Enseignant / Scolarité')
+        .sort((a, b) => new Date(b.dateTraitement || b.updatedAt || 0) - new Date(a.dateTraitement || a.updatedAt || 0))
+        .slice(0, 8);
+
+      recentTeacherDecisions.forEach(r => {
+        const key = `${r.id}_${r.statut}`;
+        items.push({
+          key,
+          recId: r.id,
+          unread: !seenSet.has(key),
+          title: r.statut === 'ACCEPTEE' ? `✅ Traitée par ${r.traitePar}` : `❌ Refusée par ${r.traitePar}`,
+          desc: `${r.etudiantNom || 'Étudiant'} • ${r.matiereIntitule || r.matiereCode} (${r.typeNote})`
+        });
+      });
+    }
+
+    items.sort((a, b) => Number(b.unread) - Number(a.unread));
+    const unreadStaff = items.filter(i => i.unread).length;
+
+    if (!sessionNotifToasted && unreadStaff > 0) {
       sessionNotifToasted = true;
-      showToast(`🔔 ${relevantRecs.length} réclamation(s) en attente de traitement`, 'info');
+      showToast(`🔔 ${unreadStaff} notification(s) non lue(s)`, 'info');
     }
   }
 
@@ -547,6 +763,7 @@ function renderView() {
   if (state.currentTab === 'reclamations') renderReclamationsTab();
   if (state.currentTab === 'etudiants') renderEtudiantsTab();
   if (state.currentTab === 'matieres') renderMatieresTab();
+  if (state.currentTab === 'acces-semestres') renderAccesSemestresTab();
   if (state.currentTab === 'notes') renderNotesTab();
   if (state.currentTab === 'deliberations') renderDeliberationsTab();
   if (state.currentTab === 'plans-etudes') renderPlansEtudesTab();
@@ -695,6 +912,50 @@ function renderDashboardTab() {
   }
 }
 
+function renderAccesSemestresTab() {
+  const user = state.currentUser;
+  if (!user || user.role !== 'ADMIN') return;
+
+  const cfg = state.accessConfig || {};
+  const cEtudS1 = document.getElementById('cfg-etud-s1');
+  const cEtudS2 = document.getElementById('cfg-etud-s2');
+  const cEtudAnn = document.getElementById('cfg-etud-annuel');
+  const cProfS1 = document.getElementById('cfg-prof-s1');
+  const cProfS2 = document.getElementById('cfg-prof-s2');
+
+  if (cEtudS1) cEtudS1.checked = cfg.etudiantVoirS1 !== false;
+  if (cEtudS2) cEtudS2.checked = cfg.etudiantVoirS2 !== false;
+  if (cEtudAnn) cEtudAnn.checked = cfg.etudiantVoirAnnuel !== false;
+  if (cProfS1) cProfS1.checked = cfg.profSaisieS1 !== false;
+  if (cProfS2) cProfS2.checked = cfg.profSaisieS2 !== false;
+}
+
+async function sauvegarderAccessConfig() {
+  const payload = {
+    etudiantVoirS1: Boolean(document.getElementById('cfg-etud-s1')?.checked),
+    etudiantVoirS2: Boolean(document.getElementById('cfg-etud-s2')?.checked),
+    etudiantVoirAnnuel: Boolean(document.getElementById('cfg-etud-annuel')?.checked),
+    profSaisieS1: Boolean(document.getElementById('cfg-prof-s1')?.checked),
+    profSaisieS2: Boolean(document.getElementById('cfg-prof-s2')?.checked)
+  };
+
+  try {
+    const res = await apiFetch('/system/access-config', {
+      method: 'PUT',
+      body: JSON.stringify(payload)
+    });
+    if (res.success) {
+      state.accessConfig = res.data;
+      broadcastSync();
+      showToast('Autorisations des semestres mises à jour avec succès !', 'success');
+    } else {
+      showToast(res.error || 'Erreur lors de l\'enregistrement', 'error');
+    }
+  } catch (err) {
+    showToast('Erreur serveur : ' + err.message, 'error');
+  }
+}
+
 // ------------------------------------------------------------
 // A. MON RELEVÉ DE NOTES (VUE ÉTUDIANT BEL7A9)
 // ------------------------------------------------------------
@@ -766,15 +1027,14 @@ function renderReclamationsTab() {
         </p>
       </div>
       <div style="display:flex; gap:0.5rem; align-items:center;">
+        <button class="btn btn-secondary btn-sm" onclick="refreshDonnees()">
+          🔄 Rafraîchir
+        </button>
         ${isEtudiant ? `
           <button class="btn btn-primary btn-sm" onclick="ouvrirDepotReclamationModal()">
             + Signaler une Erreur de Note
           </button>
-        ` : `
-          <button class="btn btn-secondary btn-sm" onclick="refreshDonnees()">
-            🔄 Rafraîchir
-          </button>
-        `}
+        ` : ''}
       </div>
     </div>
 
@@ -858,6 +1118,16 @@ function renderReclamationsTableOnly() {
     return;
   }
 
+  // Trier : EN_ATTENTE en premier, puis plus récents en haut
+  filtered.sort((a, b) => {
+    const pA = a.statut === 'EN_ATTENTE' ? 0 : 1;
+    const pB = b.statut === 'EN_ATTENTE' ? 0 : 1;
+    if (pA !== pB) return pA - pB;
+    const da = new Date(a.dateTraitement || a.updatedAt || a.dateCreation || 0).getTime();
+    const dbTime = new Date(b.dateTraitement || b.updatedAt || b.dateCreation || 0).getTime();
+    return dbTime - da;
+  });
+
   let tableHtml = `<div class="table-responsive">
     <table class="table-custom">
       <thead>
@@ -895,7 +1165,10 @@ function renderReclamationsTableOnly() {
         : `<span class="badge badge-code">${r.matiereCode}</span> ${r.matiereIntitule}`}
         </td>
         <td><span class="badge badge-gray">${r.typeNote}</span></td>
-        <td><strong>${r.noteActuelle !== null ? r.noteActuelle.toFixed(2) : '-'} / 20</strong></td>
+        <td>
+          <strong>${typeof r.noteActuelle === 'number' ? r.noteActuelle.toFixed(2) : '-'} / 20</strong>
+          ${(r.statut === 'ACCEPTEE' && r.nouvelleNoteValeur !== null && r.nouvelleNoteValeur !== undefined) ? `<div style="font-size:0.74rem; color:#059669; font-weight:700;">→ ${Number(r.nouvelleNoteValeur).toFixed(2)} / 20</div>` : ''}
+        </td>
         <td style="max-width:240px; font-size:0.8rem; color:var(--text-muted);">${r.motif}</td>
         <td><span class="badge ${statutClass}">${statutLabel}</span></td>
         <td style="max-width:240px; font-size:0.8rem;">
@@ -1451,9 +1724,12 @@ function renderWorkflowClasseMatiere() {
   if (isEnseignant) {
     const teacherMatieres = getTeacherMatieresList(user);
     const teacherMatIds = new Set(teacherMatieres.map(m => m.id));
-    classMatieres = classMatieres.filter(m => teacherMatIds.has(m.id));
+    classMatieres = classMatieres.filter(m => teacherMatIds.has(m.id) && isTeacherSemesterAllowedFront(m));
+    const cfg = state.accessConfig || {};
+    const openSems = [cfg.profSaisieS1 !== false ? 'S1' : null, cfg.profSaisieS2 !== false ? 'S2' : null].filter(Boolean);
+    const accessTxt = openSems.length > 0 ? `Saisie ouverte : ${openSems.join(' & ')}` : '🔒 Saisie fermée';
     if (teacherNote) {
-      teacherNote.innerHTML = `<strong>${user.nom}</strong> • <span style="color:var(--primary);">${classMatieres.length} matière(s)</span>`;
+      teacherNote.innerHTML = `<strong>${user.nom}</strong> • <span style="color:var(--primary);">${classMatieres.length} matière(s)</span> • <span class="badge ${openSems.length > 0 ? 'badge-admis' : 'badge-ajourne'}">${accessTxt}</span>`;
     }
   } else {
     if (teacherNote) {
@@ -2013,6 +2289,8 @@ function genererLignesTableauGrille(matieresList, isEnseignant = false) {
 
     const moyVal = m.moyenne !== null && m.moyenne !== undefined ? m.moyenne : 0;
     const isValide = moyVal >= 10.0;
+    const isLocked = isEnseignant && !isTeacherSemesterAllowedFront(m);
+    const disAttr = isLocked ? 'disabled title="Saisie verrouillée pour ce semestre par l\'administration"' : '';
 
     return `
       <tr class="grille-row" 
@@ -2049,10 +2327,11 @@ function genererLignesTableauGrille(matieresList, isEnseignant = false) {
                    min="0" 
                    max="20" 
                    placeholder="0" 
+                   ${disAttr}
                    oninput="calculerLigneGrille(this)">
             <div style="display:flex; gap:2px; justify-content:center;">
-              <button type="button" class="btn-quick-tag abs" onclick="marquerNoteSpecial(this, 'DS', 'ABS')" title="Marquer Absent (0/20)">ABS</button>
-              <button type="button" class="btn-quick-tag fraude" onclick="marquerNoteSpecial(this, 'DS', 'FRAUDE')" title="Marquer Fraude (0/20)">8ACH</button>
+              <button type="button" class="btn-quick-tag abs" ${disAttr} onclick="marquerNoteSpecial(this, 'DS', 'ABS')" title="Marquer Absent (0/20)">ABS</button>
+              <button type="button" class="btn-quick-tag fraude" ${disAttr} onclick="marquerNoteSpecial(this, 'DS', 'FRAUDE')" title="Marquer Fraude (0/20)">8ACH</button>
             </div>
           </div>
         </td>
@@ -2070,10 +2349,11 @@ function genererLignesTableauGrille(matieresList, isEnseignant = false) {
                    min="0" 
                    max="20" 
                    placeholder="0" 
+                   ${disAttr}
                    oninput="calculerLigneGrille(this)">
             <div style="display:flex; gap:2px; justify-content:center;">
-              <button type="button" class="btn-quick-tag abs" onclick="marquerNoteSpecial(this, 'EXAMEN', 'ABS')" title="Marquer Absent (0/20)">ABS</button>
-              <button type="button" class="btn-quick-tag fraude" onclick="marquerNoteSpecial(this, 'EXAMEN', 'FRAUDE')" title="Marquer Fraude (0/20)">8ACH</button>
+              <button type="button" class="btn-quick-tag abs" ${disAttr} onclick="marquerNoteSpecial(this, 'EXAMEN', 'ABS')" title="Marquer Absent (0/20)">ABS</button>
+              <button type="button" class="btn-quick-tag fraude" ${disAttr} onclick="marquerNoteSpecial(this, 'EXAMEN', 'FRAUDE')" title="Marquer Fraude (0/20)">8ACH</button>
             </div>
           </div>
         </td>
@@ -2092,10 +2372,11 @@ function genererLignesTableauGrille(matieresList, isEnseignant = false) {
                      min="0" 
                      max="20" 
                      placeholder="0" 
+                     ${disAttr}
                      oninput="calculerLigneGrille(this)">
               <div style="display:flex; gap:2px; justify-content:center;">
-                <button type="button" class="btn-quick-tag abs" onclick="marquerNoteSpecial(this, 'TP', 'ABS')" title="Marquer Absent (0/20)">ABS</button>
-                <button type="button" class="btn-quick-tag fraude" onclick="marquerNoteSpecial(this, 'TP', 'FRAUDE')" title="Marquer Fraude (0/20)">8ACH</button>
+                <button type="button" class="btn-quick-tag abs" ${disAttr} onclick="marquerNoteSpecial(this, 'TP', 'ABS')" title="Marquer Absent (0/20)">ABS</button>
+                <button type="button" class="btn-quick-tag fraude" ${disAttr} onclick="marquerNoteSpecial(this, 'TP', 'FRAUDE')" title="Marquer Fraude (0/20)">8ACH</button>
               </div>
             </div>
           ` : `
@@ -2260,8 +2541,13 @@ async function chargerGrilleNotesEtudiant(etudiantId) {
         return;
       }
 
-      const myS1 = myMatieres.filter(m => Number(m.semestre) === 1);
-      const myS2 = myMatieres.filter(m => Number(m.semestre) === 2);
+      const myS1 = myMatieres.filter(m => isMatiereS1Front(m));
+      const myS2 = myMatieres.filter(m => !isMatiereS1Front(m));
+      const cfg = state.accessConfig || { profSaisieS1: true, profSaisieS2: true };
+      const allowS1 = cfg.profSaisieS1 !== false;
+      const allowS2 = cfg.profSaisieS2 !== false;
+      const lockBadge = `<span class="badge badge-ajourne" style="font-size:0.7rem; margin-left:0.5rem;">🔒 Saisie verrouillée par l'administration</span>`;
+      const allLocked = (myS1.length === 0 || !allowS1) && (myS2.length === 0 || !allowS2);
 
       html += `
         <div style="margin-bottom:1rem; padding:0.65rem 1rem; background:rgba(2, 132, 199, 0.1); border-left:4px solid var(--primary); border-radius:var(--radius-sm); font-size:0.82rem; color:var(--text-main); display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem;">
@@ -2282,6 +2568,7 @@ async function chargerGrilleNotesEtudiant(etudiantId) {
                 <span>📅</span>
                 <span>SEMESTRE 1 - VOS COURS</span>
                 <span class="badge badge-code" style="font-size:0.7rem;">${myS1.length} Matière(s)</span>
+                ${!allowS1 ? lockBadge : ''}
               </div>
             </div>
             <div class="table-responsive">
@@ -2315,6 +2602,7 @@ async function chargerGrilleNotesEtudiant(etudiantId) {
                 <span>📅</span>
                 <span>SEMESTRE 2 - VOS COURS</span>
                 <span class="badge badge-code" style="font-size:0.7rem;">${myS2.length} Matière(s)</span>
+                ${!allowS2 ? lockBadge : ''}
               </div>
             </div>
             <div class="table-responsive">
@@ -2349,7 +2637,7 @@ async function chargerGrilleNotesEtudiant(etudiantId) {
             <button class="btn btn-secondary" onclick="chargerGrilleNotesEtudiant('${etud.id}')">
               🔄 Réinitialiser
             </button>
-            <button class="btn btn-primary" onclick="sauvegarderGrilleNotes()">
+            <button class="btn btn-primary" onclick="sauvegarderGrilleNotes()" ${allLocked ? 'disabled title="Saisie verrouillée par l\'administration"' : ''}>
               💾 Enregistrer les Notes
             </button>
           </div>
@@ -3571,12 +3859,19 @@ function generateBulletinHtml(d, isDirectPage = false) {
   const etud = d.etudiant;
   const isAdmis = d.statut === 'Admis' || d.statut === 'Admis par Rachat';
   const isEtudiant = state.currentUser?.role === 'ETUDIANT';
+  const cfg = (isEtudiant && d.accessConfig)
+    ? d.accessConfig
+    : (state.accessConfig || { etudiantVoirS1: true, etudiantVoirS2: true, etudiantVoirAnnuel: true });
+
+  const showS1 = !isEtudiant || cfg.etudiantVoirS1 !== false;
+  const showS2 = !isEtudiant || cfg.etudiantVoirS2 !== false;
+  const showAnnuel = !isEtudiant || cfg.etudiantVoirAnnuel !== false;
 
   // Séparer les matières selon le Semestre 1 et le Semestre 2
-  let matieresS1 = d.detailsMatieres.filter(m => Number(m.semestre) === 1);
-  let matieresS2 = d.detailsMatieres.filter(m => Number(m.semestre) === 2);
+  let matieresS1 = showS1 ? d.detailsMatieres.filter(m => isMatiereS1Front(m)) : [];
+  let matieresS2 = showS2 ? d.detailsMatieres.filter(m => !isMatiereS1Front(m)) : [];
 
-  if (matieresS2.length === 0 && d.detailsMatieres.length > 1) {
+  if (showS1 && showS2 && matieresS2.length === 0 && d.detailsMatieres.length > 1) {
     const half = Math.ceil(d.detailsMatieres.length / 2);
     matieresS1 = d.detailsMatieres.slice(0, half);
     matieresS2 = d.detailsMatieres.slice(half);
@@ -3636,24 +3931,34 @@ function generateBulletinHtml(d, isDirectPage = false) {
           <div><strong>Filière / Promotion :</strong> <strong style="color:#0284c7;">${etud.classe}</strong></div>
         </div>
         <div>
-          <div><strong>Session :</strong> Principale (Semestres 1 & 2)</div>
+          <div><strong>Session :</strong> ${showS1 && showS2 ? 'Principale (Semestres 1 & 2)' : showS1 ? 'Semestre 1' : showS2 ? 'Semestre 2' : 'En attente de publication'}</div>
           <div><strong>Date d'Émission :</strong> ${new Date().toLocaleDateString('fr-FR')}</div>
           <div><strong>Statut Administratif :</strong> Dossier Régulier Validé</div>
         </div>
       </div>
 
+      ${(isEtudiant && !showS1 && !showS2 && !showAnnuel) ? `
+        <div style="margin:2rem 0; padding:1.5rem; text-align:center; background:#fef2f2; border:1px solid #fecaca; border-radius:8px; color:#991b1b;">
+          <div style="font-size:1.5rem; margin-bottom:0.4rem;">🔒</div>
+          <div style="font-weight:700; font-size:1rem;">Relevé de notes non encore publié</div>
+          <div style="font-size:0.85rem; margin-top:0.25rem; color:#7f1d1d;">L'administration n'a pas encore ouvert la consultation de votre bulletin pour cette période.</div>
+        </div>
+      ` : `
       <!-- Sélecteur Période Relevé -->
+      ${((showS1 ? 1 : 0) + (showS2 ? 1 : 0) > 1) ? `
       <div class="no-print" style="display:flex; justify-content:center; gap:0.5rem; margin-bottom:1.25rem;">
-        <button class="btn btn-primary btn-sm" onclick="filtrerBulletinSemestre(this, 'ALL')">⭐ Relevé Annuel Complet (S1 + S2)</button>
-        <button class="btn btn-secondary btn-sm" onclick="filtrerBulletinSemestre(this, 'S1')">📅 Semestre 1 Seul</button>
-        <button class="btn btn-secondary btn-sm" onclick="filtrerBulletinSemestre(this, 'S2')">📅 Semestre 2 Seul</button>
+        ${(showS1 && showS2 && showAnnuel) ? `<button class="btn btn-primary btn-sm" onclick="filtrerBulletinSemestre(this, 'ALL')">⭐ Relevé Annuel Complet (S1 + S2)</button>` : ''}
+        ${showS1 ? `<button class="btn ${!showAnnuel ? 'btn-primary' : 'btn-secondary'} btn-sm" onclick="filtrerBulletinSemestre(this, 'S1')">📅 Semestre 1 Seul</button>` : ''}
+        ${showS2 ? `<button class="btn btn-secondary btn-sm" onclick="filtrerBulletinSemestre(this, 'S2')">📅 Semestre 2 Seul</button>` : ''}
       </div>
+      ` : ''}
 
       <!-- SEMESTRE 1 -->
+      ${showS1 ? `
       <div class="bulletin-s1-section">
         <div style="margin-top:1rem; margin-bottom:0.35rem; font-weight:700; font-size:0.85rem; color:#1e3a8a; display:flex; justify-content:space-between; align-items:center; border-bottom:2px solid #0284c7; padding-bottom:0.25rem;">
           <span>📅 RÉSULTATS DU SEMESTRE 1</span>
-          <span style="font-size:0.8rem; font-weight:600; color:#475569;">Moyenne S1 : <strong>${s1Moy.toFixed(2)}/20</strong> • Crédits : <strong>${s1Creds}/${s1CredsTot} ECTS</strong></span>
+          <span style="font-size:0.8rem; font-weight:600; color:#475569;">Moyenne S1 : <strong>${Number(s1Moy || 0).toFixed(2)}/20</strong> • Crédits : <strong>${s1Creds}/${s1CredsTot} ECTS</strong></span>
         </div>
         <table class="bulletin-tbl" style="margin-bottom:1.25rem;">
           <thead>
@@ -3674,12 +3979,14 @@ function generateBulletinHtml(d, isDirectPage = false) {
           </tbody>
         </table>
       </div>
+      ` : ''}
 
       <!-- SEMESTRE 2 -->
+      ${showS2 ? `
       <div class="bulletin-s2-section">
         <div style="margin-top:1.25rem; margin-bottom:0.35rem; font-weight:700; font-size:0.85rem; color:#1e3a8a; display:flex; justify-content:space-between; align-items:center; border-bottom:2px solid #0284c7; padding-bottom:0.25rem;">
           <span>📅 RÉSULTATS DU SEMESTRE 2</span>
-          <span style="font-size:0.8rem; font-weight:600; color:#475569;">Moyenne S2 : <strong>${s2Moy.toFixed(2)}/20</strong> • Crédits : <strong>${s2Creds}/${s2CredsTot} ECTS</strong></span>
+          <span style="font-size:0.8rem; font-weight:600; color:#475569;">Moyenne S2 : <strong>${Number(s2Moy || 0).toFixed(2)}/20</strong> • Crédits : <strong>${s2Creds}/${s2CredsTot} ECTS</strong></span>
         </div>
         <table class="bulletin-tbl" style="margin-bottom:1.25rem;">
           <thead>
@@ -3700,13 +4007,15 @@ function generateBulletinHtml(d, isDirectPage = false) {
           </tbody>
         </table>
       </div>
+      ` : ''}
 
       <!-- Bilan Annuel Global -->
+      ${showAnnuel ? `
       <div class="bulletin-annuel-section bulletin-verdict-box" style="margin-top:1.25rem;">
         <div>
           <div style="font-size:0.75rem; color:#64748b; font-weight:700; text-transform:uppercase; letter-spacing:0.05em;">Bilan Annuel Global Pondéré</div>
           <div style="font-size:1.75rem; font-weight:800; color:${isAdmis ? '#0284c7' : '#ef4444'}; font-family:var(--font-mono);">
-            ${d.moyenneGenerale.toFixed(2)} / 20
+            ${d.moyenneGenerale !== null && d.moyenneGenerale !== undefined ? Number(d.moyenneGenerale).toFixed(2) : '--'} / 20
           </div>
           <div style="font-size:0.82rem; color:#475569; margin-top:0.2rem;">
             Mention : <strong style="color:#0f172a;">${d.mention}</strong> • Crédits Validés : <strong style="color:#0f172a;">${d.creditsValides} / ${d.creditsTotaux} ECTS</strong>
@@ -3716,7 +4025,7 @@ function generateBulletinHtml(d, isDirectPage = false) {
         <div style="text-align:right;">
           <div style="font-size:0.75rem; color:#64748b; font-weight:700; text-transform:uppercase; letter-spacing:0.05em;">Décision Officielle du Jury</div>
           <div style="display:inline-block; padding:0.45rem 1.25rem; border-radius:6px; font-weight:800; font-size:1.1rem; margin-top:0.35rem; background:${isAdmis ? '#d1fae5' : '#fee2e2'}; color:${isAdmis ? '#065f46' : '#991b1b'}; border:1px solid ${isAdmis ? '#6ee7b7' : '#fca5a5'};">
-            ${d.statut.toUpperCase()}
+            ${(d.statut || '').toUpperCase()}
           </div>
         </div>
       </div>
@@ -3724,6 +4033,8 @@ function generateBulletinHtml(d, isDirectPage = false) {
       <div style="margin-top:1rem; font-size:0.8rem; color:#475569;">
         <strong>Observation du jury académique :</strong> ${d.observation}
       </div>
+      ` : ''}
+      `}
 
       <!-- Signatures Officielles -->
       <div style="display:flex; justify-content:space-between; margin-top:2rem; padding-top:1rem; border-top:1px dashed #cbd5e1; font-size:0.82rem;">
@@ -3927,7 +4238,7 @@ function ouvrirSaisieNoteModal() {
   let eligibleEtudiants = state.etudiants.filter(e => e.isActive !== false);
 
   if (isEnseignant) {
-    eligibleMatieres = getTeacherMatieresList(user);
+    eligibleMatieres = getTeacherMatieresList(user).filter(m => isTeacherSemesterAllowedFront(m));
     const teacherClasses = new Set(eligibleMatieres.map(m => m.classe).filter(Boolean));
     eligibleEtudiants = eligibleEtudiants.filter(e => teacherClasses.has(e.classe));
   }
@@ -4030,7 +4341,16 @@ function ouvrirDepotReclamationModal() {
   const matSelect = document.getElementById('form-rec-matiere');
   const isEtudiant = state.currentUser?.role === 'ETUDIANT';
   if (matSelect) {
-    matSelect.innerHTML = state.matieres
+    let list = state.matieres.filter(m => m.isActive !== false);
+    if (isEtudiant) {
+      const etud = state.etudiants.find(e => e.id === state.currentUser?.etudiantId);
+      const studentClasse = etud?.classe || state.currentUser?.classe;
+      if (studentClasse) {
+        const classMats = list.filter(m => m.classe === studentClasse);
+        if (classMats.length > 0) list = classMats;
+      }
+    }
+    matSelect.innerHTML = list
       .map(m => `<option value="${m.id}">${isEtudiant ? m.intitule : `${m.code} - ${m.intitule}`}</option>`)
       .join('');
   }
@@ -4056,6 +4376,7 @@ async function soumettreReclamation(e) {
       fermerModal('modal-depot-reclamation');
       showToast('Votre réclamation a été transmise à l\'équipe pédagogique.', 'success');
       await refreshDonnees();
+      broadcastSync();
     } else {
       showToast(res.error || 'Erreur lors de l\'envoi', 'error');
     }
@@ -4064,19 +4385,48 @@ async function soumettreReclamation(e) {
   }
 }
 
+function onChangeStatutTraitementReclamation() {
+  const statutEl = document.getElementById('form-traiter-rec-statut');
+  const noteInput = document.getElementById('form-traiter-rec-rectification');
+  const noteWrap = document.getElementById('traiter-rec-rectification-wrap');
+  const reponseEl = document.getElementById('form-traiter-rec-reponse');
+  if (!statutEl) return;
+
+  const isAccept = statutEl.value === 'ACCEPTEE';
+  if (noteWrap) noteWrap.style.display = isAccept ? 'block' : 'none';
+  if (noteInput) noteInput.disabled = !isAccept;
+
+  if (reponseEl) {
+    const val = (reponseEl.value || '').trim();
+    const defaultAccept = 'Vérification de copie effectuée : note rectifiée.';
+    const defaultRefuse = 'Réclamation refusée après vérification de la copie : note maintenue.';
+    if (isAccept && (!val || val === defaultRefuse)) {
+      reponseEl.value = defaultAccept;
+    } else if (!isAccept && (!val || val === defaultAccept)) {
+      reponseEl.value = defaultRefuse;
+    }
+  }
+}
+
 function ouvrirTraiterReclamationModal(id) {
   const rec = state.reclamations.find(r => r.id === id);
-  if (!rec) return;
+  if (!rec) {
+    showToast('Réclamation introuvable, rafraîchissement...', 'info');
+    refreshDonnees();
+    return;
+  }
 
   document.getElementById('form-traiter-rec-id').value = rec.id;
   document.getElementById('traiter-rec-etudiant').textContent = `${rec.etudiantNom} (${rec.etudiantClasse || ''})`;
   document.getElementById('traiter-rec-matiere').textContent = `${rec.matiereCode} - ${rec.matiereIntitule} (${rec.typeNote})`;
-  document.getElementById('traiter-rec-note-actuelle').textContent = `${rec.noteActuelle !== null ? rec.noteActuelle.toFixed(2) : '-'} / 20`;
+  document.getElementById('traiter-rec-note-actuelle').textContent = `${typeof rec.noteActuelle === 'number' ? rec.noteActuelle.toFixed(2) : '-'} / 20`;
   document.getElementById('traiter-rec-motif').textContent = rec.motif;
 
   document.getElementById('form-traiter-rec-statut').value = 'ACCEPTEE';
   document.getElementById('form-traiter-rec-reponse').value = 'Vérification de copie effectuée : note rectifiée.';
-  document.getElementById('form-traiter-rec-rectification').value = rec.noteActuelle !== null ? rec.noteActuelle + 2 : 12;
+  const suggestedGrade = typeof rec.noteActuelle === 'number' ? Math.min(20, Number((rec.noteActuelle + 2).toFixed(2))) : 12;
+  document.getElementById('form-traiter-rec-rectification').value = suggestedGrade;
+  onChangeStatutTraitementReclamation();
 
   ouvrirModal('modal-traiter-reclamation');
 }
@@ -4091,7 +4441,8 @@ async function enregistrerTraitementReclamation(e) {
   const payload = {
     statut,
     reponse,
-    ...(statut === 'ACCEPTEE' && nv ? { nouvelleNoteValeur: Number(nv) } : {})
+    traitePar: state.currentUser?.nom || 'Administration / Enseignant',
+    ...(statut === 'ACCEPTEE' && nv !== '' && nv !== null ? { nouvelleNoteValeur: Number(nv) } : {})
   };
 
   try {
@@ -4104,11 +4455,12 @@ async function enregistrerTraitementReclamation(e) {
       fermerModal('modal-traiter-reclamation');
       showToast('Décision enregistrée avec succès', 'success');
       await refreshDonnees();
+      broadcastSync();
     } else {
-      showToast(res.error || 'Erreur', 'error');
+      showToast(res.error || 'Erreur lors du traitement', 'error');
     }
   } catch (err) {
-    showToast('Erreur serveur', 'error');
+    showToast('Erreur serveur : ' + err.message, 'error');
   }
 }
 
@@ -4533,6 +4885,7 @@ function switchTab(tabId) {
     'bulletin-etudiant': 'Mes résultats',
     'etudiants': 'Gestion des étudiants',
     'matieres': 'Gestion des matières',
+    'acces-semestres': 'Contrôle d\'accès aux semestres',
     'notes': 'Saisie des notes',
     'deliberations': 'Délibérations & Classement',
     'reclamations': 'Réclamations',
@@ -4553,6 +4906,18 @@ function switchTab(tabId) {
   if (sidebar) sidebar.classList.remove('open');
 
   renderView();
+
+  if (tabId === 'reclamations' && state.currentUser) {
+    fetchReclamations().then(() => {
+      if (state.currentTab === 'reclamations') renderReclamationsTab();
+      renderNotifications();
+      renderKpis();
+    });
+  } else if (tabId === 'acces-semestres' && state.currentUser) {
+    fetchAccessConfig().then(() => {
+      if (state.currentTab === 'acces-semestres') renderAccesSemestresTab();
+    });
+  }
 }
 
 function ouvrirModal(id) {
